@@ -40,6 +40,7 @@ extern lv_obj_t * ui_Button4;
 extern lv_obj_t * ui_Button5;
 extern lv_obj_t * ui_Button6;
 extern lv_obj_t * ui_Button7;
+extern lv_obj_t * ui_Button8;
 extern lv_obj_t * ui_ButtonContainer;
 extern lv_obj_t * ui_CalanderStr;
 extern lv_obj_t * ui_Calendar1;
@@ -415,6 +416,7 @@ static ui_json_bind_entry_t s_bind[] = {
     UI_JSON_BIND("Button5", ui_Button5),
     UI_JSON_BIND("Button6", ui_Button6),
     UI_JSON_BIND("Button7", ui_Button7),
+    UI_JSON_BIND("Button8", ui_Button8),
     UI_JSON_BIND("ButtonContainer", ui_ButtonContainer),
     UI_JSON_BIND("CalanderStr", ui_CalanderStr),
     UI_JSON_BIND("Calendar1", ui_Calendar1),
