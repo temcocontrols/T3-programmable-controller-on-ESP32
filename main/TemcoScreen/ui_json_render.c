@@ -1131,6 +1131,23 @@ static lv_obj_t *create_widget(lv_obj_t *parent, const char *sub, const cJSON *w
 
 /* ---------- events ---------- */
 
+/* Names that C handlers resolve through ui_json_render_find() (WireGuard and
+ * DDNS in ui_RemoteAccess.c).  The deployed JSON gives those widgets neither an
+ * event target nor an anchor, so collect_targets() never registers them and the
+ * lookup fails — leaving the handlers reading and writing the compiled screen,
+ * which is not on the display (fields look empty, buttons appear dead). */
+static bool name_is_handler_resolved(const char *name)
+{
+    static const char *const names[] = {
+        "wg_enable", "wg_local", "wg_peer", "wg_port", "wg_status",
+        "ddns_enable", "ddns_status",
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (!strcmp(names[i], name)) return true;
+    }
+    return false;
+}
+
 static void register_name(const char *name, lv_obj_t *o)
 {
     if (!name || !name[0] || !o) return;
@@ -1146,7 +1163,7 @@ static void register_name(const char *name, lv_obj_t *o)
         }
         wanted = true; /* exists on another screen: may need a second slot */
     }
-    if (!wanted) return;
+    if (!wanted && !name_is_handler_resolved(name)) return;
 
     if (s_named_count >= MAX_NAMED_OBJS) {
         ESP_LOGW(TAG, "name table full, %s not addressable", name);
