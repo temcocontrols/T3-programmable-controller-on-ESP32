@@ -65,10 +65,13 @@ esp_err_t save_uint8_to_flash(const char* key, uint8_t value)
 	if (err != ESP_OK) return err;
 
 	err = nvs_set_u8(my_handle, key, value);
-	if (err != ESP_OK) return err;
+	if (err != ESP_OK) { nvs_close(my_handle); return err; }
 
+	/* nvs_close() only releases the handle; without nvs_commit() the value
+	 * stays in the page cache and is lost if the unit is powered off. */
+	err = nvs_commit(my_handle);
 	nvs_close(my_handle);
-	return ESP_OK;
+	return err;
 }
 
 esp_err_t save_uint16_to_flash(const char* key, uint16_t value)
@@ -81,10 +84,11 @@ esp_err_t save_uint16_to_flash(const char* key, uint16_t value)
 	if (err != ESP_OK) return err;
 
 	err = nvs_set_u16(my_handle, key, value);
-	if (err != ESP_OK) return err;
+	if (err != ESP_OK) { nvs_close(my_handle); return err; }
 
+	err = nvs_commit(my_handle);
 	nvs_close(my_handle);
-	return ESP_OK;
+	return err;
 }
 
 esp_err_t save_int16_to_flash(const char* key, int16_t value)
@@ -97,10 +101,11 @@ esp_err_t save_int16_to_flash(const char* key, int16_t value)
 	if (err != ESP_OK) return err;
 
 	err = nvs_set_i16(my_handle, key, value);
-	if (err != ESP_OK) return err;
+	if (err != ESP_OK) { nvs_close(my_handle); return err; }
 
+	err = nvs_commit(my_handle);
 	nvs_close(my_handle);
-	return ESP_OK;
+	return err;
 }
 
 esp_err_t read_uint8_from_falsh(const char* key, uint8_t* value)
@@ -364,6 +369,11 @@ esp_err_t read_default_from_flash(void)
 		Modbus.en_time_sync_with_pc = 0;
 		nvs_set_u8(my_handle, FLASH_EN_TIME_SYNC_PC, Modbus.en_time_sync_with_pc);
 	}
+	/* The Time screen reads the sync mode from the settings image, which nothing
+	 * else seeds at boot (it is otherwise only written by the UI, or forced to 0
+	 * by sntp_start_default on a WireGuard gateway). */
+	Setting_Info.reg.en_time_sync_with_pc = Modbus.en_time_sync_with_pc;
+	ESP_LOGI("FL", "boot: en_time_sync_with_pc=%u", (unsigned)Modbus.en_time_sync_with_pc);
 	nvs_get_u8(my_handle, FLASH_EN_SNTP, &Modbus.en_sntp);
 	if(err == ESP_ERR_NVS_NOT_FOUND || Modbus.en_sntp == 0 || Modbus.en_sntp > 5)
 	{
@@ -372,7 +382,16 @@ esp_err_t read_default_from_flash(void)
 		nvs_set_u8(my_handle, FLASH_EN_SNTP, Modbus.en_sntp);
 	}
 
-	nvs_get_u16(my_handle, FLASH_TIME_ZONE, (uint16 *)&timezone);
+	err = nvs_get_u16(my_handle, FLASH_TIME_ZONE, (uint16 *)&timezone);
+	if(err != ESP_OK)
+	{
+		/* No usable persisted value (missing, or written by an older build as a
+		 * different NVS type): fall back to the +08:00 default that Timer_task
+		 * used to hard-code, and store it with the type the reader expects. */
+		timezone = 800;
+		nvs_set_u16(my_handle, FLASH_TIME_ZONE, (uint16_t)timezone);
+	}
+	ESP_LOGI("FL", "boot: timezone=%d (read err=%s)", (int)timezone, esp_err_to_name(err));
 	nvs_get_u8(my_handle, FLASH_DSL, &Daylight_Saving_Time);
 
 	err = nvs_get_u8(my_handle, FLASH_MAX_VARS, &max_vars);
@@ -714,6 +733,8 @@ esp_err_t read_default_from_flash(void)
 		}
 	}
 #endif
+	/* Persist the defaults this pass created (nvs_close alone drops them). */
+	err = nvs_commit(my_handle);
 	// Close
 	nvs_close(my_handle);
 

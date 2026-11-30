@@ -2761,7 +2761,8 @@ void Timer_task(void *pvParameters)
 	TickType_t xLastWakeTime = xTaskGetTickCount();
 	uint16_t count = 0;
 	uint16_t count_1s = 0;
-	timezone = 800;
+	/* timezone comes from NVS (read_default_from_flash); it must not be stomped
+	 * here or the Time screen's selection could never survive a reboot. */
 	Daylight_Saving_Time = 0;
 	if((Modbus.mini_type != PROJECT_HUB) && (Modbus.mini_type != PROJECT_FAN_MODULE)&&(Modbus.mini_type != PROJECT_TRANSDUCER)&&(Modbus.mini_type != PROJECT_POWER_METER)
 			&&(Modbus.mini_type != PROJECT_MULTIMETER) && (Modbus.mini_type != PROJECT_LSW_BTN) && (Modbus.mini_type != PROJECT_LSW_SENSOR) )

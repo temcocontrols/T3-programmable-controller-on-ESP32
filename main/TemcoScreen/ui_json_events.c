@@ -73,6 +73,8 @@ extern void ui_event_ScheduleScreen(lv_event_t *e);
 extern void ui_event_ScheduleText(lv_event_t *e);
 extern void ui_event_StartFanBtn(lv_event_t *e);
 extern void ui_event_StartUpScreen(lv_event_t *e);
+extern void ui_event_SyncLocalPcCheckbox(lv_event_t *e);
+extern void ui_event_SyncLocalPcCheckbox2(lv_event_t *e);
 extern void ui_event_SyncWithPcBtn(lv_event_t *e);
 extern void ui_event_TempSetPoint(lv_event_t *e);
 extern void ui_event_TempSetPoint1(lv_event_t *e);
@@ -161,6 +163,8 @@ static const event_bind_t s_events[] = {
     {"ScheduleText", ui_event_ScheduleText},
     {"StartFanBtn", ui_event_StartFanBtn},
     {"StartUpScreen", ui_event_StartUpScreen},
+    {"SyncLocalPcCheckbox", ui_event_SyncLocalPcCheckbox},
+    {"SyncLocalPcCheckbox2", ui_event_SyncLocalPcCheckbox2},
     {"SyncWithPcBtn", ui_event_SyncWithPcBtn},
     {"TempSetPoint", ui_event_TempSetPoint},
     {"TempSetPoint1", ui_event_TempSetPoint1},

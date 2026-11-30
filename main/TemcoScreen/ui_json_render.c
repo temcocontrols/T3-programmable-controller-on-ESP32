@@ -1052,23 +1052,32 @@ static lv_obj_t *create_widget(lv_obj_t *parent, const char *sub, const cJSON *w
         if (txt) lv_checkbox_set_text(o, txt);
     } else if (!strcmp(sub, "dropdown") || !strcmp(sub, "roller")) {
         const cJSON *opts = cJSON_GetObjectItem(w, "options");
-        char joined[512] = {0};
+        /* Sized from the list itself: the timezone dropdown is 33 entries
+         * (~1.2 KB) and the old fixed 512-byte buffer silently dropped every
+         * option past the 13th, so the UI could not reach most timezones. */
+        char *joined = NULL;
         if (cJSON_IsArray(opts)) {
             const cJSON *it = NULL;
-            size_t used = 0;
+            size_t need = 1;
             cJSON_ArrayForEach(it, opts) {
-                if (!cJSON_IsString(it)) continue;
-                size_t n = strlen(it->valuestring);
-                if (used + n + 2 >= sizeof(joined)) break;
-                if (used) joined[used++] = '\n';
-                memcpy(joined + used, it->valuestring, n);
-                used += n;
+                if (cJSON_IsString(it)) need += strlen(it->valuestring) + 1;
+            }
+            joined = malloc(need);
+            if (joined) {
+                size_t used = 0;
+                cJSON_ArrayForEach(it, opts) {
+                    if (!cJSON_IsString(it)) continue;
+                    size_t n = strlen(it->valuestring);
+                    if (used) joined[used++] = '\n';
+                    memcpy(joined + used, it->valuestring, n);
+                    used += n;
+                }
                 joined[used] = '\0';
             }
         }
         if (!strcmp(sub, "dropdown")) {
             o = lv_dropdown_create(parent);
-            if (joined[0]) lv_dropdown_set_options(o, joined);
+            if (joined && joined[0]) lv_dropdown_set_options(o, joined);
             const char *dir = jstr(w, "dir");
             if (dir) {
                 lv_dir_t d = LV_DIR_BOTTOM;
@@ -1079,11 +1088,12 @@ static lv_obj_t *create_widget(lv_obj_t *parent, const char *sub, const cJSON *w
             }
         } else {
             o = lv_roller_create(parent);
-            if (joined[0]) lv_roller_set_options(o, joined, LV_ROLLER_MODE_NORMAL);
+            if (joined && joined[0]) lv_roller_set_options(o, joined, LV_ROLLER_MODE_NORMAL);
             if (jint(w, "selected", -1) >= 0) {
                 lv_roller_set_selected(o, (uint32_t)jint(w, "selected", 0), LV_ANIM_OFF);
             }
         }
+        free(joined);
     } else if (!strcmp(sub, "arc")) {
         o = lv_arc_create(parent);
         lv_arc_set_range(o, jint(w, "min", 0), jint(w, "max", 100));

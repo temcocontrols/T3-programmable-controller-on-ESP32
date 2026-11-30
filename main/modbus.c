@@ -2296,7 +2296,7 @@ void internalDeal(uint8_t  *bufadd,uint8_t type)
 		else if(address == MODBUS_TIME_ZONE)
 		{
 			timezone = *(bufadd + 5) + (*(bufadd + 4)) * 256;
-			save_uint8_to_flash( FLASH_TIME_ZONE,timezone);
+			save_uint16_to_flash( FLASH_TIME_ZONE,(uint16_t)timezone);
 		}
 		else if(address == MODBUS_DSL)
 		{
@@ -3609,7 +3609,7 @@ void dealwith_write_setting(Str_Setting_Info * ptr)
         {
             Sync_timestamp(ptr->reg.time_zone,timezone,0,0);
             timezone = ptr->reg.time_zone;
-            save_uint8_to_flash( FLASH_TIME_ZONE, timezone);
+            save_uint16_to_flash( FLASH_TIME_ZONE, (uint16_t)timezone);
         }
         if(Daylight_Saving_Time!= ptr->reg.Daylight_Saving_Time)
         {
