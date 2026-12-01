@@ -67,6 +67,7 @@ idf_component_register(		SRCS
 							"HUB_Module/hub_gsm_status.c"
 							"HUB_Module/hub_snmp.c"
 							"HUB_Module/hub_api_prom.c"
+							"HUB_Module/hub_api_bind.c"
 							"lcdTheme.c"
 							"DisHomeScreen.c"
 							"DisFonts.c"

@@ -8,6 +8,7 @@
 #include "a7608.h"
 #include "hub_lte_pppos.h"
 #include "hub_network_manager.h"
+#include "hub_api_bind.h"
 
 static const char *TAG = "hub_module";
 
@@ -32,6 +33,14 @@ esp_err_t hub_module_init(void)
     }
 
     s_hub_module_initialized = (first_error == ESP_OK);
+
+    // Read-only API for Grafana. Started independently of the LTE result: on a
+    // wired bench the W5500 is what matters, and the API should come up anyway.
+    esp_err_t api = hub_api_bind();
+    if (api != ESP_OK) {
+        ESP_LOGW(TAG, "hub_api_bind failed: %s", esp_err_to_name(api));
+    }
+
     return first_error;
 }
 
