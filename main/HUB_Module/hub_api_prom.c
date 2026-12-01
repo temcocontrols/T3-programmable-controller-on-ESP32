@@ -32,12 +32,27 @@ static const char *TAG = "hub_api";
 static hub_api_point_iter_t   s_point_iter = NULL;
 static hub_api_point_get_t    s_point_get  = NULL;
 static hub_api_history_iter_t s_history_rd = NULL;
+static hub_api_clock_t        s_clock      = NULL;
 static httpd_handle_t         s_server     = NULL;
 static bool                   s_started    = false;
 
 void hub_api_set_point_source(hub_api_point_iter_t iter)   { s_point_iter = iter; }
 void hub_api_set_point_getter(hub_api_point_get_t get)     { s_point_get = get; }
 void hub_api_set_history_reader(hub_api_history_iter_t rd) { s_history_rd = rd; }
+void hub_api_set_clock(hub_api_clock_t clk)                 { s_clock = clk; }
+
+// Wall clock, Unix seconds. Falls back to uptime only for bench tests; a real
+// deployment registers get_current_time() so Grafana plots against real time.
+static uint32_t api_now(void)
+{
+    if (s_clock != NULL) {
+        uint32_t t = s_clock();
+        if (t > 1600000000u) {
+            return t;
+        }
+    }
+    return (uint32_t)(esp_timer_get_time() / 1000000);
+}
 
 // ---------------------------------------------------------------- tiny builder
 
@@ -343,7 +358,7 @@ static esp_err_t h_query(httpd_req_t *req)
         .sb    = &sb,
         .first = true,
         .query = q[0] ? q : NULL,
-        .now   = (uint32_t)(esp_timer_get_time() / 1000000),
+        .now   = api_now(),
     };
     sb_puts(&sb, "{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[");
     s_point_iter(&ctx, vector_emit);
@@ -380,9 +395,10 @@ static bool history_emit(void *ctx, const hub_api_point_t *pt)
     sb_puts(m->sb, "\",\"point\":\"");
     sb_json_escape(m->sb, pt->point_id != NULL ? pt->point_id : "");
     sb_puts(m->sb, "\"},\"values\":[[");
-    // The history reader supplies the timestamp through pt->value ordering; a
-    // dedicated sample type lands with the real trendlog binding (BF42/BF54).
-    sb_printf(m->sb, "%u,\"%s\"]]}", (unsigned)(esp_timer_get_time() / 1000000), val);
+    // Historical sample time comes from the trendlog record itself
+    // (Str_mon_element.time). ts == 0 means the reader did not supply one.
+    uint32_t t = (pt->ts != 0) ? pt->ts : api_now();
+    sb_printf(m->sb, "%u,\"%s\"]]}", (unsigned)t, val);
     return true;
 }
 
@@ -469,13 +485,23 @@ esp_err_t hub_api_start(void)
 
     esp_err_t err = httpd_start(&s_server, &cfg);
     if (err != ESP_OK) {
+        // wifi_web_server.c already owns port 80 on this firmware. Rather than
+        // fight it for the handle, take the next port and say so loudly, so
+        // whoever wires this up knows where to point Grafana.
+        ESP_LOGW(TAG, "port 80 unavailable (%s), falling back to 8080",
+                 esp_err_to_name(err));
+        cfg.server_port = 8080;
+        err = httpd_start(&s_server, &cfg);
+    }
+    if (err != ESP_OK) {
         ESP_LOGE(TAG, "httpd_start failed: %s", esp_err_to_name(err));
         return err;
     }
     err = register_all(s_server);
     if (err == ESP_OK) {
         s_started = true;
-        ESP_LOGI(TAG, "hub api listening on :80 (/metrics, /api/v1/*)");
+        ESP_LOGI(TAG, "hub api listening on :%d (/metrics, /api/v1/*)",
+                 (int)cfg.server_port);
     }
     return err;
 }

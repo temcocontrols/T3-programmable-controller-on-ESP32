@@ -23,6 +23,10 @@ typedef struct {
     const char *unit;
     float value;
     bool  valid;
+    // Sample time, Unix seconds. Historical samples must fill this from the
+    // trendlog record (Str_mon_element.time, big endian on flash). Live samples
+    // may leave it 0, which means "now" and is filled in by the API layer.
+    uint32_t ts;
 } hub_api_point_t;
 
 // Provider contract. The firmware implements this once, against the point tables.
@@ -45,6 +49,14 @@ typedef bool (*hub_api_history_iter_t)(void *ctx, const char *point_id,
                                        uint32_t t_from, uint32_t t_to,
                                        hub_api_point_iter_t emit, void *emit_ctx);
 void hub_api_set_history_reader(hub_api_history_iter_t rd);
+
+// Wall clock, Unix seconds. Prometheus timestamps must be wall clock, not uptime,
+// or Grafana draws every sample at 1970. The firmware already owns a clock
+// (get_current_time(), RTC + SNTP), so this hook keeps the API layer free of it.
+// Optional: without it the layer falls back to esp_timer uptime, which is only
+// good enough for a bench test.
+typedef uint32_t (*hub_api_clock_t)(void);
+void hub_api_set_clock(hub_api_clock_t clk);
 
 // Start the HTTP server (or attach handlers to an already running one).
 // Safe to call once; repeated calls return ESP_OK.
