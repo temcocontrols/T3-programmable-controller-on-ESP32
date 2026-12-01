@@ -312,6 +312,14 @@ static bool history_range(void *ctx, const char *point_id,
 
 // ------------------------------------------------------------------------ entry
 
+// Same walker, exposed for other consumers that need the live point list without
+// going through HTTP. The SenML uplink uses this so both surfaces report the same
+// points in the same order.
+bool hub_api_bind_walk(hub_api_point_iter_t emit, void *ctx)
+{
+    return walk_points(ctx, emit);
+}
+
 esp_err_t hub_api_bind(void)
 {
     hub_api_set_point_source(walk_points);
