@@ -6,6 +6,50 @@
     "whatever the generator derived.  Only add entries that were verified on",
     "hardware and have no counterpart in the C source."
   ],
+  "main_menu": {
+    "_why": "Button6/7 y positions are C variables (y_wg/y_ddns). On TSTAT11 IR is visible, so WireGuard sits at 190 and DDNS at 240 with IR Blaster at 140. Button6/7/8 event handlers are not brace-parsed by gen_json_from_c.py, so navigation is restored here.",
+    "widgets/MainMenu/children/ButtonContainer/children/Button6/y_pos": 190,
+    "widgets/MainMenu/children/ButtonContainer/children/Button6/events": {
+      "CLICKED": {
+        "actions": [
+          {
+            "action": "screen_change",
+            "anim": "MOVE_LEFT",
+            "delay": 0,
+            "screen": "wireguard_screen",
+            "speed": 500
+          }
+        ]
+      }
+    },
+    "widgets/MainMenu/children/ButtonContainer/children/Button7/y_pos": 240,
+    "widgets/MainMenu/children/ButtonContainer/children/Button7/events": {
+      "CLICKED": {
+        "actions": [
+          {
+            "action": "screen_change",
+            "anim": "MOVE_LEFT",
+            "delay": 0,
+            "screen": "ddns_screen",
+            "speed": 500
+          }
+        ]
+      }
+    },
+    "widgets/MainMenu/children/ButtonContainer/children/Button8/events": {
+      "CLICKED": {
+        "actions": [
+          {
+            "action": "screen_change",
+            "anim": "MOVE_LEFT",
+            "delay": 0,
+            "screen": "ir_blaster_screen",
+            "speed": 500
+          }
+        ]
+      }
+    }
+  },
   "home_screen": {
     "_why": "The compiled UI never reacts to taps on the WiFi symbol (lv_UserPeram only repaints it), but the JSON UI must open the WiFi configuration screen.",
     "widgets/HomeScreen/children/WifiSymb/events": {

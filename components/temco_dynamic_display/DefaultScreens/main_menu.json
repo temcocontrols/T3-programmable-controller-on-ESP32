@@ -405,7 +405,7 @@
                 }
               }
             },
-            "Button6": {
+            "Button8": {
               "sub_type": "button",
               "type": "Widget",
               "text_type": "literal",
@@ -415,6 +415,69 @@
               "y_pos": 140,
               "align": "center",
               "obj_text": "",
+              "scrollable": false,
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "radius": 30,
+                    "bg_color": "#349EF9",
+                    "bg_opa": 255,
+                    "bg_grad_color": "#81BAEA",
+                    "bg_main_stop": 0,
+                    "bg_grad_stop": 255,
+                    "bg_grad_dir": "ver"
+                  }
+                }
+              },
+              "children": {
+                "label8": {
+                  "sub_type": "label",
+                  "type": "Widget",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": 0,
+                  "y_pos": 0,
+                  "align": "center",
+                  "obj_text": "IR Blaster",
+                  "long_mode": "SCROLL",
+                  "style": {
+                    "MAIN": {
+                      "DEFAULT": {
+                        "text_color": "#09007D",
+                        "text_opa": 255,
+                        "text_letter_space": 2,
+                        "text_font": "lv_font_montserrat_30"
+                      }
+                    }
+                  }
+                }
+              },
+              "events": {
+                "CLICKED": {
+                  "actions": [
+                    {
+                      "action": "screen_change",
+                      "anim": "MOVE_LEFT",
+                      "delay": 0,
+                      "screen": "ir_blaster_screen",
+                      "speed": 500
+                    }
+                  ]
+                }
+              }
+            },
+            "Button6": {
+              "sub_type": "button",
+              "type": "Widget",
+              "text_type": "literal",
+              "width": 220,
+              "height": 40,
+              "x_pos": 0,
+              "y_pos": 190,
+              "align": "center",
+              "obj_text": "",
+              "scrollable": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -452,11 +515,14 @@
                   "y_pos": 0,
                   "align": "center",
                   "obj_text": "WireGuard",
+                  "long_mode": "SCROLL",
                   "style": {
                     "MAIN": {
                       "DEFAULT": {
-                        "text_font": "lv_font_montserrat_30",
-                        "text_color": "#09007D"
+                        "text_color": "#09007D",
+                        "text_opa": 255,
+                        "text_letter_space": 2,
+                        "text_font": "lv_font_montserrat_30"
                       }
                     }
                   }
@@ -470,7 +536,7 @@
               "width": 220,
               "height": 40,
               "x_pos": 0,
-              "y_pos": 190,
+              "y_pos": 240,
               "align": "center",
               "obj_text": "",
               "style": {
@@ -520,39 +586,39 @@
                   }
                 }
               }
-            },
-            "BackButton": {
-              "sub_type": "imagebutton",
-              "type": "Widget",
-              "text_type": "literal",
-              "width": 40,
-              "height": 60,
-              "x_pos": -215,
-              "y_pos": 0,
-              "align": "center",
-              "obj_text": "",
-              "img_released": "leftarrow",
-              "img_pressed": "leftarrow",
-              "style": {
-                "MAIN": {
-                  "DEFAULT": {
-                    "border_side": "none"
-                  }
-                }
-              },
-              "events": {
-                "CLICKED": {
-                  "actions": [
-                    {
-                      "action": "screen_change",
-                      "anim": "MOVE_RIGHT",
-                      "delay": 100,
-                      "screen": "home_screen",
-                      "speed": 500
-                    }
-                  ]
-                }
+            }
+          }
+        },
+        "BackButton": {
+          "sub_type": "imagebutton",
+          "type": "Widget",
+          "text_type": "literal",
+          "width": 40,
+          "height": 60,
+          "x_pos": 8,
+          "y_pos": 0,
+          "align": "left_mid",
+          "obj_text": "",
+          "img_released": "leftarrow",
+          "img_pressed": "leftarrow",
+          "style": {
+            "MAIN": {
+              "DEFAULT": {
+                "border_side": "none"
               }
+            }
+          },
+          "events": {
+            "CLICKED": {
+              "actions": [
+                {
+                  "action": "screen_change",
+                  "anim": "MOVE_RIGHT",
+                  "delay": 100,
+                  "screen": "home_screen",
+                  "speed": 500
+                }
+              ]
             }
           }
         },

@@ -35,6 +35,8 @@ SCREEN_JSON = {
     "HolidayCalenderScreen": "holiday_calender_screen",
     "WireGuardScreen": "wireguard_screen",
     "DdnsScreen": "ddns_screen",
+    "IrBlaster": "ir_blaster_screen",
+    "IrSlotDetail": "ir_slot_detail_screen",
 }
 
 # Screens with no static `ui_<Name> = lv_..._create()` statements: they are built
@@ -43,6 +45,8 @@ SCREEN_JSON = {
 PROCEDURAL = {
     "WireGuardScreen": "ui_RemoteAccess.c builds it with local variables",
     "DdnsScreen": "ui_RemoteAccess.c builds it with local variables",
+    "IrBlaster": "ui_IrBlaster.c builds slots with local variables",
+    "IrSlotDetail": "ui_IrBlaster.c builds the key grid at runtime",
 }
 
 SUBTYPE = {

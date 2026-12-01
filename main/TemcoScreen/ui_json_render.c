@@ -1915,6 +1915,8 @@ lv_obj_t *ui_json_render_compiled_screen(lv_obj_t *active)
     if (!strcmp(name, "wireguard_screen")) return ui_WireGuardScreen;
     if (!strcmp(name, "holiday_calender_screen")) return ui_HolidayCalenderScreen;
     if (!strcmp(name, "start_up_screen")) return ui_StartUpScreen;
+    if (!strcmp(name, "ir_blaster_screen")) return ui_IrBlaster;
+    if (!strcmp(name, "ir_slot_detail_screen")) return ui_IrSlotDetail;
     return active;
 }
 

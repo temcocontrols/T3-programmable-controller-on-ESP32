@@ -22,6 +22,7 @@ SCREENS = {
     "HomeScreen", "StartUpScreen", "MainMenu", "WifiConfig", "NetworkConfig",
     "Protocols", "Parameters", "Time", "ScheduleScreen", "ScheduleEditScreen",
     "HolidayCalenderScreen", "WireGuardScreen", "DdnsScreen",
+    "IrBlaster", "IrSlotDetail",
 }
 
 DEF_RE = re.compile(r"^lv_obj_t\s*\*\s*(ui_|uic_)([A-Za-z0-9_]+)\s*(?:=|;)", re.M)
