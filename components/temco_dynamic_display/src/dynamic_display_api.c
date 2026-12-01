@@ -60,6 +60,23 @@ static esp_err_t send_error(httpd_req_t *req, int status_code, const char *messa
     return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
+/* Screen/image name tables used to be locals on the httpd task stack.
+ * `info_handler` alone held 32*64 + 64*64 = 6 KB of them and
+ * `collect_ordered_screen_names` added another 2 KB underneath it, which is
+ * more than the 8 KB task stack: `GET /device/info` (and `GET /screens`)
+ * overflowed the stack and reset the HTTP server, after which every request on
+ * port 80 hung or was refused while Modbus kept answering.
+ *
+ * They live on the heap now. Every allocation is checked, so a low-memory
+ * moment answers 503 instead of taking the server down, and the tables are
+ * per-request, so the up-to-3 concurrent sockets cannot share them. */
+typedef char name64_t[64];
+
+static name64_t *name_table_alloc(size_t count)
+{
+    return (name64_t *)calloc(count, sizeof(name64_t));
+}
+
 static esp_err_t read_body_dynamic(httpd_req_t *req, char **out_buf, size_t *out_len)
 {
     size_t content_len = req->content_len;
@@ -204,9 +221,14 @@ static int screen_slot_index(const char *canonical)
 
 static void remove_alias_screen_files(const char *canonical)
 {
-    char listed[MAX_SCREENS_LIST][64];
+    name64_t *listed = name_table_alloc(MAX_SCREENS_LIST);
+    if (!listed) {
+        ESP_LOGW(TAG, "remove_alias_screen_files: no memory for the name table");
+        return;
+    }
     size_t count = 0;
     if (screen_store_list_screens(listed, MAX_SCREENS_LIST, &count) != ESP_OK) {
+        free(listed);
         return;
     }
 
@@ -218,20 +240,47 @@ static void remove_alias_screen_files(const char *canonical)
             screen_store_delete_screen(listed[i]);
         }
     }
+    free(listed);
 }
 
 static void cleanup_all_alias_screen_files(void)
 {
-    for (size_t i = 0; i < k_screen_slot_count; i++) {
-        remove_alias_screen_files(k_screen_slots[i].canonical);
+    /* One directory scan and one name table for the whole sweep. This runs on
+     * every /screens and /device/info request; the old per-slot loop re-listed
+     * the directory and re-allocated the 2 KB table once per screen slot. */
+    name64_t *listed = name_table_alloc(MAX_SCREENS_LIST);
+    if (!listed) {
+        ESP_LOGW(TAG, "cleanup_all_alias_screen_files: no memory for the name table");
+        return;
     }
+    size_t count = 0;
+    if (screen_store_list_screens(listed, MAX_SCREENS_LIST, &count) != ESP_OK) {
+        free(listed);
+        return;
+    }
+
+    for (size_t i = 0; i < count; i++) {
+        char resolved[64];
+        resolve_screen_name(resolved, sizeof(resolved), listed[i]);
+        if (strcmp(resolved, listed[i]) == 0 || screen_slot_index(resolved) < 0) {
+            continue;
+        }
+        ESP_LOGI(TAG, "Removing alias screen file '%s' (canonical '%s')", listed[i], resolved);
+        screen_store_delete_screen(listed[i]);
+    }
+    free(listed);
 }
 
 static size_t collect_ordered_screen_names(char names[][64], size_t max_count)
 {
-    char listed[MAX_SCREENS_LIST][64];
+    name64_t *listed = name_table_alloc(MAX_SCREENS_LIST);
     size_t listed_count = 0;
-    screen_store_list_screens(listed, MAX_SCREENS_LIST, &listed_count);
+    if (listed) {
+        screen_store_list_screens(listed, MAX_SCREENS_LIST, &listed_count);
+    } else {
+        /* OOM: fall back to the built-in slot order only. */
+        ESP_LOGW(TAG, "collect_ordered_screen_names: no memory for the name table");
+    }
 
     size_t out = 0;
     for (size_t i = 0; i < k_screen_slot_count && out < max_count; i++) {
@@ -258,6 +307,7 @@ static size_t collect_ordered_screen_names(char names[][64], size_t max_count)
         names[out][63] = '\0';
         out++;
     }
+    free(listed);
     return out;
 }
 
@@ -269,10 +319,18 @@ static esp_err_t info_handler(httpd_req_t *req)
 {
     cleanup_all_alias_screen_files();
 
-    char screen_names[MAX_SCREENS_LIST][64];
-    size_t screen_count = collect_ordered_screen_names(screen_names, MAX_SCREENS_LIST);
+    /* 6 KB of name tables used to sit on the 8 KB httpd stack; see the note on
+     * `name_table_alloc`. */
+    name64_t *screen_names = name_table_alloc(MAX_SCREENS_LIST);
+    name64_t *image_names = name_table_alloc(MAX_IMAGES_LIST);
+    if (!screen_names || !image_names) {
+        free(screen_names);
+        free(image_names);
+        ESP_LOGE(TAG, "info_handler: no memory for the name tables");
+        return send_error(req, 503, "no memory for the device inventory");
+    }
 
-    char image_names[MAX_IMAGES_LIST][64];
+    size_t screen_count = collect_ordered_screen_names(screen_names, MAX_SCREENS_LIST);
     size_t image_count = 0;
     screen_store_list_images(image_names, MAX_IMAGES_LIST, &image_count);
 
@@ -319,11 +377,21 @@ static esp_err_t info_handler(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "dark_theme", true);
     cJSON_AddStringToObject(root, "color_format", "RGB565");
 
+    /* Release the name tables before serialising: the printed JSON is another
+     * full copy on an already tight internal heap. */
+    free(screen_names);
+    free(image_names);
+
     char *json_out = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
 
-    esp_err_t res = send_json_str(req, json_out ? json_out : "{}");
-    if (json_out) free(json_out);
+    if (!json_out) {
+        ESP_LOGE(TAG, "info_handler: could not serialise the inventory");
+        return send_error(req, 503, "no memory to serialise the device inventory");
+    }
+
+    esp_err_t res = send_json_str(req, json_out);
+    free(json_out);
     return res;
 }
 
@@ -331,7 +399,11 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
 {
     cleanup_all_alias_screen_files();
 
-    char screen_names[MAX_SCREENS_LIST][64];
+    name64_t *screen_names = name_table_alloc(MAX_SCREENS_LIST);
+    if (!screen_names) {
+        ESP_LOGE(TAG, "screens_get_all_handler: no memory for the name table");
+        return send_error(req, 503, "no memory for the screen list");
+    }
     size_t count = collect_ordered_screen_names(screen_names, MAX_SCREENS_LIST);
 
     set_cors_headers(req);
@@ -353,6 +425,7 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
             {
                 ESP_LOGW(TAG, "Header send failed at screen %s: %s", screen_names[i], esp_err_to_name(ret));
                 free(raw_json);
+                free(screen_names);
                 return ret;
             }
 
@@ -400,6 +473,7 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
             {
                 ESP_LOGW(TAG, "Body send failed at screen %s: %s", screen_names[i], esp_err_to_name(ret));
                 free(raw_json);
+                free(screen_names);
                 return ret;
             }
 
@@ -408,6 +482,7 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
             {
                 ESP_LOGW(TAG, "Closing brace send failed at screen %s: %s", screen_names[i], esp_err_to_name(ret));
                 free(raw_json);
+                free(screen_names);
                 return ret;
             }
 
@@ -416,7 +491,9 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
     }
 
     httpd_resp_send_chunk(req, "],\"meta\":{\"panel_name\":\"T3-ESP32\",\"serial_number\":0}}", HTTPD_RESP_USE_STRLEN);
-    return httpd_resp_send_chunk(req, NULL, 0);
+    esp_err_t out = httpd_resp_send_chunk(req, NULL, 0);
+    free(screen_names);
+    return out;
 }
 
 static esp_err_t screen_get_one_handler(httpd_req_t *req)
@@ -866,9 +943,14 @@ static esp_err_t reset_defaults_handler(httpd_req_t *req)
      * in "auto" returns the panel to the compiled screens */
     screen_deploy_notify_applied();
 
-    char screen_names[MAX_SCREENS_LIST][64];
+    name64_t *screen_names = name_table_alloc(MAX_SCREENS_LIST);
+    if (!screen_names) {
+        ESP_LOGE(TAG, "reset_defaults_handler: no memory for the name table");
+        return send_error(req, 503, "screens restored but no memory to count them");
+    }
     size_t screen_count = 0;
     screen_store_list_screens(screen_names, MAX_SCREENS_LIST, &screen_count);
+    free(screen_names);
 
     char resp[96];
     snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"screens_restored\":%u}", (unsigned)screen_count);
