@@ -29,14 +29,14 @@ static const char *TAG = "hub_api";
 #define HUB_API_MAX_RESPONSE (96 * 1024)
 #define HUB_API_QBUFSZ        256
 
-static hub_api_point_iter_t   s_point_iter = NULL;
+static hub_api_point_walk_t   s_point_iter = NULL;
 static hub_api_point_get_t    s_point_get  = NULL;
 static hub_api_history_iter_t s_history_rd = NULL;
 static hub_api_clock_t        s_clock      = NULL;
 static httpd_handle_t         s_server     = NULL;
 static bool                   s_started    = false;
 
-void hub_api_set_point_source(hub_api_point_iter_t iter)   { s_point_iter = iter; }
+void hub_api_set_point_source(hub_api_point_walk_t walk)    { s_point_iter = walk; }
 void hub_api_set_point_getter(hub_api_point_get_t get)     { s_point_get = get; }
 void hub_api_set_history_reader(hub_api_history_iter_t rd) { s_history_rd = rd; }
 void hub_api_set_clock(hub_api_clock_t clk)                 { s_clock = clk; }

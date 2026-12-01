@@ -33,10 +33,14 @@ typedef struct {
 // Return false to stop the walk early (e.g. buffer full).
 typedef bool (*hub_api_point_iter_t)(void *ctx, const hub_api_point_t *pt);
 
+// Walk every live point, calling emit(emit_ctx, &point) for each one. The walker
+// owns the traversal, the API layer owns the response. Return false to stop.
+typedef bool (*hub_api_point_walk_t)(void *emit_ctx, hub_api_point_iter_t emit);
+
 // The point source. Must be registered before hub_api_start().
 // Deliberately a callback rather than a direct dependency, so the API layer stays
 // free of point-table knowledge and can be unit tested with a stub.
-void hub_api_set_point_source(hub_api_point_iter_t iter);
+void hub_api_set_point_source(hub_api_point_walk_t walk);
 
 // Look up a single point by its original identity, for /api/v1/query.
 // Returns false when unknown.
