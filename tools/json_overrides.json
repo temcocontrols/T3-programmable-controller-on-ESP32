@@ -7,7 +7,9 @@
     "hardware and have no counterpart in the C source."
   ],
   "main_menu": {
-    "_why": "Button6/7 y positions are C variables (y_wg/y_ddns). On TSTAT11 IR is visible, so WireGuard sits at 190 and DDNS at 240 with IR Blaster at 140. Button6/7/8 event handlers are not brace-parsed by gen_json_from_c.py, so navigation is restored here.",
+    "_why": "Button6/7 y positions are C variables (y_wg/y_ddns). On TSTAT11 IR is visible, so WireGuard sits at 190 and DDNS at 240 with IR Blaster at 140. Button6/7/8 event handlers are not brace-parsed by gen_json_from_c.py, so navigation is restored here. ButtonContainer must stay scrollable (and clickable so a drag on empty padding scrolls) after SquareLine twins left the firmware.",
+    "widgets/MainMenu/children/ButtonContainer/scrollable": true,
+    "widgets/MainMenu/children/ButtonContainer/clickable": true,
     "widgets/MainMenu/children/ButtonContainer/children/Button6/y_pos": 190,
     "widgets/MainMenu/children/ButtonContainer/children/Button6/events": {
       "CLICKED": {

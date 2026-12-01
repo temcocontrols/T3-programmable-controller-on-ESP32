@@ -119,6 +119,7 @@
           "align": "center",
           "obj_text": "",
           "scrollable": false,
+          "clickable": false,
           "no_default_style": true,
           "children": {
             "SchedulePanelMain": {

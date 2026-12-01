@@ -15,6 +15,7 @@
 #include "esp_spi_flash.h"
 #include "TemcoScreen/ui.h"
 #include "TemcoScreen/ui_json_render.h"
+#include "dynamic_display_api.h"
 #include "ud_str.h"
 #include "controls.h"
 #include "rtc.h"
@@ -190,6 +191,10 @@ void Lcd_Task(void *pvParameters)
     vTaskDelay(pdMS_TO_TICKS(2000));
 
     ui_init();
+
+    /* Seed DefaultScreens JSON before the renderer runs. SquareLine C screens
+     * are not compiled; the LCD is JSON-only. */
+    (void)dynamic_display_prepare_storage();
 
     ui_json_render_register();
 

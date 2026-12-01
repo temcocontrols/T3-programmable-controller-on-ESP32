@@ -107,6 +107,7 @@
           "align": "center",
           "obj_text": "",
           "scrollable": false,
+          "clickable": false,
           "no_default_style": true,
           "children": {
             "Panel4": {
@@ -119,6 +120,7 @@
               "y_pos": -20,
               "align": "center",
               "obj_text": "",
+              "scrollable": true,
               "scrollbar_mode": "auto",
               "scroll_snap_y": "none",
               "style": {

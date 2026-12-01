@@ -47,7 +47,7 @@ def collect_inputs():
     for fn in sorted(os.listdir(UI)):
         if not (fn.startswith("ui_") and fn.endswith(".c")):
             continue
-        if fn.startswith("ui_json"):
+        if fn.startswith("ui_json") or fn in ("ui_runtime_extract.c", "ui_json_boot.c"):
             continue
         src = open(os.path.join(UI, fn), encoding="utf-8", errors="replace").read()
         for m in RE_ACCEPT.finditer(src):
@@ -62,7 +62,8 @@ def collect():
     for fn in sorted(os.listdir(UI)):
         if not (fn.startswith("ui_") and fn.endswith(".c")):
             continue
-        if fn in ("ui_json_render.c", "ui_json_bind.c", "ui_json_events.c"):
+        if fn in ("ui_json_render.c", "ui_json_bind.c", "ui_json_events.c",
+                  "ui_runtime_extract.c", "ui_json_boot.c"):
             continue
         src = open(os.path.join(UI, fn), encoding="utf-8", errors="replace").read()
         for m in RE_HANDLER.finditer(src):

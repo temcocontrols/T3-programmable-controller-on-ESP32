@@ -18,6 +18,10 @@ extern "C" {
  */
 esp_err_t dynamic_display_api_start(void);
 
+/* Mount SPIFFS and seed DefaultScreens JSON. Safe before the REST server.
+ * Call from the LCD task so JSON UI can boot without Wi-Fi. */
+esp_err_t dynamic_display_prepare_storage(void);
+
 /**
  * @brief Stops the Dynamic Display REST API server.
  */

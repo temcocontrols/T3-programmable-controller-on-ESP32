@@ -124,9 +124,35 @@ idf_component_register(		SRCS
 			PRIV_REQUIRES espressif__esp_modem
 							)
 
-# Auto-include all .c files from TemcoScreen subdirectory
+# Auto-include TemcoScreen .c files, except SquareLine screen constructors.
+# Those ui_*Screen.c / ui.c files stay in the tree so tools/gen_json_from_c.py
+# can refresh DefaultScreens JSON; the LCD is built from that JSON at runtime
+# (ui_json_render.c + ui_runtime_extract.c + ui_json_boot.c).
 file(GLOB TEMCO_SCREEN_SOURCES CONFIGURE_DEPENDS "TemcoScreen/*.c")
-target_sources(${COMPONENT_LIB} PRIVATE ${TEMCO_SCREEN_SOURCES})
+set(SQUARELINE_UI_EXCLUDE
+	ui.c
+	ui_comp_hook.c
+	ui_StartUpScreen.c
+	ui_HomeScreen.c
+	ui_MainMenu.c
+	ui_WifiConfig.c
+	ui_NetworkConfig.c
+	ui_Protocols.c
+	ui_Parameters.c
+	ui_Time.c
+	ui_ScheduleScreen.c
+	ui_ScheduleEditScreen.c
+	ui_HolidayCalenderScreen.c
+)
+set(TEMCO_SCREEN_FILTERED "")
+foreach(src ${TEMCO_SCREEN_SOURCES})
+	get_filename_component(_bn ${src} NAME)
+	list(FIND SQUARELINE_UI_EXCLUDE ${_bn} _idx)
+	if(_idx EQUAL -1)
+		list(APPEND TEMCO_SCREEN_FILTERED ${src})
+	endif()
+endforeach()
+target_sources(${COMPONENT_LIB} PRIVATE ${TEMCO_SCREEN_FILTERED})
 
 #                    		EMBED_TXTFILES ${project_dir}/server_certs/ca_cert.pem)
 set(COMPONENT_ADD_INCLUDEDIRS "." "HUB_Module")

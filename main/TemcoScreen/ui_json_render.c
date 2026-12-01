@@ -14,7 +14,7 @@
  *     widget addressed by design name
  *
  * Everything that is not understood is ignored; if the start screen cannot be
- * built the compiled ui_init() UI stays on the display.
+ * built the LCD stays on a loading/error screen until JSON succeeds.
  */
 #include <stdio.h>
 #include <string.h>
@@ -246,7 +246,13 @@ static void bridge_event_cb(lv_event_t *e)
      * and the clock at inflated sizes.  Navigation/refresh that the screens need
      * at load time comes from the JSON "SCREEN_LOADED" action and lv_Lcd_UpdateData. */
     lv_event_code_t code = lv_event_get_code(e);
-    if (code == LV_EVENT_SCREEN_LOADED || code == LV_EVENT_SCREEN_LOAD_START) return;
+    /* Intro animations (ShowItem drop, LeftIn/RightIn, opacity 0 on
+     * SCREEN_LOAD_START) fight the JSON geometry and keep running on the
+     * outgoing screen during a slide.  Skip every screen-lifecycle event. */
+    if (code == LV_EVENT_SCREEN_LOADED || code == LV_EVENT_SCREEN_LOAD_START ||
+        code == LV_EVENT_SCREEN_UNLOAD_START || code == LV_EVENT_SCREEN_UNLOADED) {
+        return;
+    }
 
     ui_json_event_fn fn = (ui_json_event_fn)lv_event_get_user_data(e);
     if (fn) fn(e);
@@ -279,7 +285,8 @@ static void bridge_attach(lv_obj_t *o, const char *name)
 {
     ui_json_event_fn fn = ui_json_events_lookup(name);
     if (!fn) return;
-    lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    /* Clickable is decided later by apply_json_flags(); event handlers still
+     * fire on objects that are already clickable (buttons, outer arc). */
     lv_obj_add_event_cb(o, bridge_forwards_load(name) ? bridge_load_cb : bridge_event_cb,
                         LV_EVENT_ALL, (void *)fn);
 }
@@ -310,14 +317,8 @@ static bool s_build_ok = true;
 static bool s_boot_done;
 /* How the display decides which UI to draw.
  *
- * AUTO (factory default) — draw the compiled `ui_*.c` screens until something
- *   has been deployed (screen store revision > 0), then draw the deployed JSON.
- *   A factory reset (`POST /reset-defaults`) drops the revision back to 0 and the
- *   panel returns to the compiled screens.
- * JSON / COMPILED — explicit, persisted in NVS, survives reboots.
- *
- * The compiled screens are always built by ui_init() and are never deleted, so
- * every failure path falls back to them rather than to a blank panel. */
+ * This firmware is JSON-only: SquareLine screen constructors are not linked.
+ * DefaultScreens JSON (revision 0 seed or a later deploy) is always used. */
 typedef enum {
     UI_MODE_AUTO = 0,
     UI_MODE_JSON = 1,
@@ -328,18 +329,21 @@ static ui_mode_t s_mode = UI_MODE_AUTO;
 /* set by the watchdog: JSON mode was asked for but could not be served */
 static bool s_mode_failed;
 
+static void show_compiled_ui(void);
+
 /* true when the deployed JSON should drive the display right now */
 static bool json_mode_wanted(void)
 {
-    if (s_mode == UI_MODE_COMPILED) return false;
-    if (s_mode == UI_MODE_JSON) return true;
-    return screen_txn_is_ready() && screen_txn_revision() > 0;
+    /* Firmware is JSON-only: SquareLine screen constructors are not linked.
+     * DefaultScreens at revision 0 are enough. */
+    return screen_txn_is_ready();
 }
 static volatile bool s_reload;
 static char s_goto[40];
 static volatile bool s_goto_req;
 static char s_current[40];
 static char s_error[96];
+static lv_obj_t *s_wait_scr;
 static TickType_t s_last_nav;   /* when the user last navigated (prewarm gate) */
 static volatile TickType_t s_service_tick;  /* last time the renderer loop ran */
 
@@ -347,7 +351,7 @@ static void watchdog_cb(void *arg);   /* esp_timer, defined below */
 
 /* navigate() in JSON mode never takes longer than this: the target screen is
  * already built (prewarm), so the slide is the only remaining delay */
-#define JSON_NAV_MAX_MS 250
+#define JSON_NAV_MAX_MS 180
 
 /* screens still to be built ahead of time (see prewarm_service) */
 #define PREWARM_MAX 24
@@ -591,6 +595,16 @@ static void settle_timer_cb(lv_timer_t *t)
     if (scr && lv_obj_is_valid(scr)) settle_content(scr);
 }
 
+static void stop_anims(lv_obj_t *obj)
+{
+    if (!obj || !lv_obj_is_valid(obj)) return;
+    lv_anim_delete(obj, NULL);
+    uint32_t n = lv_obj_get_child_count(obj);
+    for (uint32_t i = 0; i < n; i++) {
+        stop_anims(lv_obj_get_child(obj, i));
+    }
+}
+
 static void navigate(const char *name, int anim, int speed)
 {
     lv_obj_t *scr = get_screen(name);
@@ -599,6 +613,8 @@ static void navigate(const char *name, int anim, int speed)
         set_error("target screen build failed");
         return;
     }
+    lv_obj_t *cur = lv_screen_active();
+    if (cur && cur != scr) stop_anims(cur);
     lv_screen_load_anim(scr, (lv_screen_load_anim_t)anim, (uint32_t)speed, 0, false);
     /* Resolving the content-sized placements needs a full layout pass, which
      * costs up to a second on the big screens.  Defer it to the next frame so
@@ -648,10 +664,8 @@ static void nav_free_cb(lv_event_t *e)
     free(lv_event_get_user_data(e));
 }
 
-/* The JSON export carries no flags at all, so take them from the compiled
- * widget of the same design name (snapshot from ui_init()).  This is what keeps
- * e.g. value textareas from getting focus (which paints a cursor box) and keeps
- * scroll behaviour identical to the SquareLine build. */
+/* SquareLine twins are no longer compiled, so JSON is the source of flags.
+ * inherit_flags() is kept for a compiled original if one ever exists again. */
 static void inherit_flags(lv_obj_t *o, const char *name)
 {
     lv_obj_t *src = ui_json_bind_original(name);
@@ -672,6 +686,54 @@ static void inherit_flags(lv_obj_t *o, const char *name)
         if (lv_obj_has_flag(src, flags[i])) lv_obj_add_flag(o, flags[i]);
         else lv_obj_remove_flag(o, flags[i]);
     }
+}
+
+static bool json_flag_is_false(const cJSON *w, const char *key)
+{
+    const cJSON *v = w ? cJSON_GetObjectItem(w, key) : NULL;
+    if (cJSON_IsBool(v)) return cJSON_IsFalse(v);
+    if (cJSON_IsNumber(v)) return v->valueint == 0;
+    return false;
+}
+
+static void set_flag_from_json(lv_obj_t *o, const cJSON *w, const char *key, lv_obj_flag_t flag)
+{
+    const cJSON *v = w ? cJSON_GetObjectItem(w, key) : NULL;
+    if (!cJSON_IsBool(v) && !cJSON_IsNumber(v)) return;
+    bool on = cJSON_IsBool(v) ? cJSON_IsTrue(v) : (v->valueint != 0);
+    if (on) lv_obj_add_flag(o, flag);
+    else lv_obj_remove_flag(o, flag);
+}
+
+/* Applied last so bind_events / bridge_attach cannot re-enable a flag the
+ * design turned off (inner setpoint arc, Target textarea, menu container). */
+static void apply_json_flags(lv_obj_t *o, const cJSON *w)
+{
+    set_flag_from_json(o, w, "clickable", LV_OBJ_FLAG_CLICKABLE);
+    set_flag_from_json(o, w, "click_focusable", LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    set_flag_from_json(o, w, "gesture_bubble", LV_OBJ_FLAG_GESTURE_BUBBLE);
+    set_flag_from_json(o, w, "scrollable", LV_OBJ_FLAG_SCROLLABLE);
+    set_flag_from_json(o, w, "scroll_elastic", LV_OBJ_FLAG_SCROLL_ELASTIC);
+    set_flag_from_json(o, w, "scroll_momentum", LV_OBJ_FLAG_SCROLL_MOMENTUM);
+    set_flag_from_json(o, w, "scroll_chain", LV_OBJ_FLAG_SCROLL_CHAIN);
+}
+
+static void hide_textarea_caret(lv_obj_t *o)
+{
+    const lv_style_selector_t cs = LV_PART_CURSOR | LV_STATE_DEFAULT;
+    lv_obj_set_style_opa(o, LV_OPA_TRANSP, cs);
+    lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, cs);
+    lv_obj_set_style_border_width(o, 0, cs);
+    lv_obj_set_style_border_opa(o, LV_OPA_TRANSP, cs);
+    lv_obj_set_style_outline_width(o, 0, cs);
+    lv_obj_set_style_outline_opa(o, LV_OPA_TRANSP, cs);
+    lv_obj_set_style_shadow_width(o, 0, cs);
+    lv_obj_clear_state(o, LV_STATE_FOCUSED);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    lv_textarea_set_cursor_click_pos(o, false);
+    lv_textarea_set_text_selection(o, false);
+    lv_group_t *g = lv_obj_get_group(o);
+    if (g) lv_group_remove_obj(o);
 }
 
 /* ---------- style ---------- */
@@ -1350,7 +1412,9 @@ static void bind_events(lv_obj_t *o, const cJSON *w, bool bridged)
             if (!act) continue;
 
             /* images, labels and screens are not clickable by default in LVGL */
-            if (!at_build && code != LV_EVENT_SCREEN_LOADED) lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+            if (!at_build && code != LV_EVENT_SCREEN_LOADED && !json_flag_is_false(w, "clickable")) {
+                lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+            }
 
             if (!strcmp(act, "screen_change")) {
                 const char *target = jstr(a, "screen");
@@ -1509,30 +1573,15 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
         if (kids) build_children(o, kids);
 
         if (!strcmp(sub, "textarea")) {
-            lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_add_event_cb(o, textarea_clicked_cb, LV_EVENT_CLICKED, NULL);
-
-            /* Read-only value fields: the compiled design removes
-             * CLICK_FOCUSABLE, but the LVGL theme still paints a text caret
-             * (a hollow box the size of one glyph) once the object has focus.
-             * Hide the caret for those textareas so they look like displays. */
-            lv_obj_t *twin = ui_json_bind_original(w->string);
-            if (twin && !lv_obj_has_flag(twin, LV_OBJ_FLAG_CLICK_FOCUSABLE)) {
-                const lv_style_selector_t cs = LV_PART_CURSOR | LV_STATE_DEFAULT;
-                lv_obj_set_style_opa(o, LV_OPA_TRANSP, cs);
-                lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, cs);
-                lv_obj_set_style_border_width(o, 0, cs);
-                lv_obj_set_style_border_opa(o, LV_OPA_TRANSP, cs);
-                lv_obj_set_style_outline_width(o, 0, cs);
-                lv_obj_set_style_outline_opa(o, LV_OPA_TRANSP, cs);
-                lv_obj_set_style_shadow_width(o, 0, cs);
-                lv_obj_clear_state(o, LV_STATE_FOCUSED);
-                lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICK_FOCUSABLE);
-                lv_textarea_set_cursor_click_pos(o, false);
-                lv_textarea_set_text_selection(o, false);
-                lv_group_t *g = lv_obj_get_group(o);
-                if (g) lv_group_remove_obj(o);
+            /* Display-only value fields (Target, room temp, clock): JSON
+             * exports clickable/click_focusable false.  Do not attach the
+             * keyboard and hide the LVGL caret. */
+            if (json_flag_is_false(w, "clickable") || json_flag_is_false(w, "click_focusable")) {
+                hide_textarea_caret(o);
                 watch_focus(w->string, o);
+            } else {
+                lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+                lv_obj_add_event_cb(o, textarea_clicked_cb, LV_EVENT_CLICKED, NULL);
             }
         } else if (!strcmp(sub, "keyboard")) {
             lv_obj_add_event_cb(o, keyboard_done_cb, LV_EVENT_READY, NULL);
@@ -1552,6 +1601,7 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
 
         /* compiled behaviour for this design name (save/apply/scan/set mode…) */
         bridge_attach(o, w->string);
+        apply_json_flags(o, w);
 
 #if UI_JSON_DEBUG_LAYOUT
         dbg_add(w->string, o);
@@ -1714,6 +1764,10 @@ static bool boot_ui(void)
     }
     lv_screen_load(scr);
     settle_content(scr);
+    if (s_wait_scr && s_wait_scr != scr && lv_obj_is_valid(s_wait_scr)) {
+        lv_obj_delete(s_wait_scr);
+        s_wait_scr = NULL;
+    }
     snprintf(s_screens[0].name, sizeof(s_screens[0].name), "%s", start);
     s_screens[0].scr = scr;
     s_screen_count = 1;
@@ -1741,9 +1795,9 @@ static void reload_ui(void)
         set_build_ok(false);
         set_error("failed to build start screen");
         set_active(false);
-        if (ui_HomeScreen) lv_screen_load(ui_HomeScreen);
         if (blank) lv_obj_delete(blank);
-        ESP_LOGE(TAG, "reload failed, showing compiled UI");
+        ESP_LOGE(TAG, "reload failed");
+        show_compiled_ui();
         return;
     }
 
@@ -1811,9 +1865,9 @@ static void mode_store(ui_mode_t mode)
 
 static int mode_set(int mode)
 {
-    ui_mode_t m = (mode == 1) ? UI_MODE_COMPILED : (mode == 2) ? UI_MODE_AUTO : UI_MODE_JSON;
-    ESP_LOGW(TAG, "UI mode -> %s", m == UI_MODE_AUTO ? "auto" :
-                                   m == UI_MODE_JSON ? "json" : "compiled");
+    (void)mode;
+    ui_mode_t m = UI_MODE_JSON;
+    ESP_LOGW(TAG, "UI mode -> json (compiled SquareLine UI is not in this firmware)");
     mode_store(m);
     s_mode_failed = false;
 
@@ -1822,21 +1876,34 @@ static int mode_set(int mode)
     s_reload = true;
     taskEXIT_CRITICAL(&s_lock);
 
-    if (m == UI_MODE_COMPILED) return 1;
-    if (m == UI_MODE_AUTO) return screen_txn_is_ready() && screen_txn_revision() > 0 ? 0 : 1;
     return 0;
 }
 
-/* leave the JSON UI and go back to the compiled start screen */static void show_compiled_ui(void)
+/* JSON failed to build: keep a placeholder, never a SquareLine screen. */
+static void show_compiled_ui(void)
 {
     delete_screens();
     free_images();
     set_active(false);
-    set_current("compiled");
-    set_build_ok(true);
-    set_error("");
-    if (ui_StartUpScreen) lv_screen_load(ui_StartUpScreen);
-    else if (ui_HomeScreen) lv_screen_load(ui_HomeScreen);
+    set_current("");
+    set_build_ok(false);
+    const char *msg = s_error[0] ? s_error : "Loading UI...";
+    if (s_wait_scr && lv_obj_is_valid(s_wait_scr)) {
+        lv_obj_t *lbl = lv_obj_get_child(s_wait_scr, 0);
+        if (lbl) {
+            lv_label_set_text(lbl, msg);
+        }
+        lv_screen_load(s_wait_scr);
+        return;
+    }
+    s_wait_scr = lv_obj_create(NULL);
+    if (s_wait_scr) {
+        lv_obj_set_style_bg_color(s_wait_scr, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_t *lbl = lv_label_create(s_wait_scr);
+        lv_label_set_text(lbl, msg);
+        lv_obj_center(lbl);
+        lv_screen_load(s_wait_scr);
+    }
 }
 
 static bool apply_cb(const char *slot, int revision)
@@ -2008,8 +2075,6 @@ static void watchdog_cb(void *arg)
              WATCHDOG_STALL_MS, (int)n, STALL_LIMIT);
     if (n >= STALL_LIMIT) {
         s_mode_failed = true;
-        s_mode = UI_MODE_COMPILED;
-        mode_store(UI_MODE_COMPILED);
     }
     esp_restart();
 }
@@ -2026,10 +2091,8 @@ static void boot_fail_note(void)
     nvs_close(h);
     ESP_LOGW(TAG, "JSON start screen failed %d time(s)", (int)n);
     if (n >= BOOT_FAIL_LIMIT) {
-        ESP_LOGE(TAG, "giving up on the deployed screens, using the compiled UI");
+        ESP_LOGE(TAG, "JSON start screen still failing; will keep retrying");
         s_mode_failed = true;
-        s_mode = UI_MODE_COMPILED;
-        mode_store(UI_MODE_COMPILED);
     }
 }
 
@@ -2081,9 +2144,7 @@ void ui_json_render_service(void)
     }
 
     if (!json_mode_wanted()) {
-        /* compiled UI (explicit, or nothing deployed yet in auto mode) */
         if (!s_boot_done) {
-            s_boot_done = true;
             show_compiled_ui();
         }
         return;
@@ -2100,23 +2161,19 @@ void ui_json_render_service(void)
     }
 
     /* The store becomes "ready" before the default screens are seeded, so the
-     * first build may run too early; retry for a while before giving up and
-     * leaving the compiled UI in place. */
-    if (!s_boot_done && boot_tries < 20 &&
+     * first build may run too early. Keep retrying; there is no SquareLine UI. */
+    if (!s_boot_done &&
         (boot_tries == 0 || xTaskGetTickCount() >= next_boot_try)) {
-        boot_tries++;
+        if (boot_tries < 100) {
+            boot_tries++;
+        }
         if (boot_ui()) {
             s_boot_done = true;
             boot_ok_note();
         } else {
             next_boot_try = xTaskGetTickCount() + pdMS_TO_TICKS(1000);
-            if (boot_tries >= 20) {
-                /* the deployed set never produced a start screen: stay on the
-                 * compiled UI and count the failure for the next boot too */
-                s_boot_done = true;
-                boot_fail_note();
-                show_compiled_ui();
-            }
+            boot_fail_note();
+            show_compiled_ui();
         }
     }
 

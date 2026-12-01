@@ -4,6 +4,7 @@
 // Project name: TemcoProject
 
 #include "ui.h"
+#include "ui_json_render.h"
 
 lv_obj_t * ui_StartUpScreen = NULL;
 lv_obj_t * ui_Label1 = NULL;
@@ -14,9 +15,11 @@ void ui_event_StartUpScreen(lv_event_t * e)
     lv_event_code_t event_code = lv_event_get_code(e);
 
     if(event_code == LV_EVENT_SCREEN_LOADED) {
+        if(ui_json_render_active()) return;
         _ui_screen_change(&ui_HomeScreen, LV_SCR_LOAD_ANIM_FADE_ON, 1000, 3000, &ui_HomeScreen_screen_init);
     }
     if(event_code == LV_EVENT_SCREEN_LOAD_START) {
+        if(ui_json_render_active()) return;
         StartName_Animation(ui_Label1, 0);
         InitAnimation_Animation(ui_Label2, 1000);
         _ui_opacity_set(ui_Label1, 0);

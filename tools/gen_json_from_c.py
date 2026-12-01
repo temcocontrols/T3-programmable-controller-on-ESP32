@@ -549,13 +549,32 @@ def parse(screen):
             node["flex_cross"] = fa.get(m.group(2), "start")
             node["flex_track"] = fa.get(m.group(3), "start")
 
-        # flags
+        # flags — only emit values that differ from LVGL defaults in a way the
+        # JSON renderer must honour.  clickable:true is omitted: buttons already
+        # are, and turning child images clickable steals the parent's tap.
         for fn, a in calls.get(o["name"], []):
             if fn in ("obj_add_flag", "obj_add_state") and len(a) > 1 and "LV_OBJ_FLAG_HIDDEN" in a[1]:
                 node["hidden"] = True
-            elif fn == "obj_remove_flag" and len(a) > 1:
-                if "LV_OBJ_FLAG_SCROLLABLE" in a[1]:
+            if fn == "obj_remove_flag" and len(a) > 1:
+                flags = a[1]
+                if "LV_OBJ_FLAG_SCROLLABLE" in flags:
                     node["scrollable"] = False
+                if "LV_OBJ_FLAG_CLICKABLE" in flags:
+                    node["clickable"] = False
+                if "LV_OBJ_FLAG_CLICK_FOCUSABLE" in flags:
+                    node["click_focusable"] = False
+                if "LV_OBJ_FLAG_GESTURE_BUBBLE" in flags:
+                    node["gesture_bubble"] = False
+                if "LV_OBJ_FLAG_SCROLL_ELASTIC" in flags:
+                    node["scroll_elastic"] = False
+                if "LV_OBJ_FLAG_SCROLL_MOMENTUM" in flags:
+                    node["scroll_momentum"] = False
+                if "LV_OBJ_FLAG_SCROLL_CHAIN" in flags:
+                    node["scroll_chain"] = False
+            elif fn == "obj_add_flag" and len(a) > 1:
+                flags = a[1]
+                if "LV_OBJ_FLAG_SCROLLABLE" in flags:
+                    node["scrollable"] = True
             elif fn == "obj_set_scrollbar_mode" and len(a) > 1:
                 node["scrollbar_mode"] = a[1].replace("LV_SCROLLBAR_MODE_", "").lower()
             elif fn == "obj_set_scroll_snap_y" and len(a) > 1:
@@ -563,6 +582,11 @@ def parse(screen):
         m = re.search(r"lv_obj_set_scroll_dir\(\s*ui_%s\s*,\s*([A-Z_]+)\)" % o["name"], body)
         if m:
             node["scroll_dir"] = m.group(1).replace("LV_DIR_", "")
+            # A declared scroll direction is only useful if the object can scroll.
+            # SquareLine often leaves SCROLLABLE at the LVGL default (on) and only
+            # sets the direction, so emit the flag the JSON renderer requires.
+            if node.get("scrollable") is not False:
+                node["scrollable"] = True
 
         # styles
         styles = {}
