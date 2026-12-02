@@ -1,0 +1,32 @@
+# Copilot instructions
+
+When Lint, Firmware Unit Tests, or Build Firmware fails on a pull request, fix the failure in the source. A review comment is fine. The change that matters is the one that makes the failing check pass.
+
+Do not make a check pass by deleting it, skipping it, or adding a new cppcheck suppression. Change a workflow only when the workflow itself is wrong.
+
+## Checks
+
+- Lint runs cppcheck. The flags and the directories are in `.github/workflows/lint.yml`.
+- Firmware Unit Tests build and run `Unit_Test`. On Ubuntu the CI command is `make run_tests` with AddressSanitizer and UBSan. On Windows it is `mingw32-make run_tests.exe`. Both must pass. The gate job is All Tests Passed.
+- Build Firmware runs `idf.py build` in the `espressif/idf:v5.5.3` container, after copying `temco_bacnet` and `temco_IO_control` into the ESP-IDF components directory, with submodules checked out. See `.github/workflows/build.yml`.
+
+## Before pushing a fix
+
+Reproduce the failing check where this environment allows it.
+
+Lint:
+
+```bash
+cppcheck --enable=warning,style,performance,portability --inconclusive --error-exitcode=1 --quiet --max-configs=1 --suppress=missingIncludeSystem -I main -I temco_bacnet -I temco_IO_control -I Unit_Test/mocks -I Unit_Test/mocks/freertos main/ temco_bacnet/ temco_IO_control/
+```
+
+Use the full suppression list from `.github/workflows/lint.yml` so a local run matches CI.
+
+Unit tests:
+
+```bash
+cd Unit_Test
+make run_tests -j$(nproc) EXTRA_CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1" EXTRA_LDFLAGS="-fsanitize=address,undefined"
+```
+
+Read the Actions log for a Build Firmware failure. This setup environment does not contain ESP-IDF. Fix the source the log names, and let the existing Build Firmware workflow verify it.

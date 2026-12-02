@@ -1,0 +1,46 @@
+# Enroll each same-repo pull request with Copilot Agent Merge.
+# Copilot then fixes failing Actions workflows (Lint, Firmware Unit Tests,
+# Build Firmware). This does not request a review and does not merge.
+#
+# The token must belong to a user with a paid Copilot plan and write access
+# to this repository. Store it as the repository secret COPILOT_TOKEN
+# (classic PAT with the repo scope, or a fine-grained PAT with contents and
+# pull requests write). The repository's Copilot policy must allow automations.
+# Credits are charged to that user.
+
+name: Copilot fix CI
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+
+jobs:
+  enroll:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask Copilot to fix failing checks
+        env:
+          COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -eu
+          if [ -z "${COPILOT_TOKEN}" ]; then
+            echo "::warning::COPILOT_TOKEN is not set, so Copilot was not asked to watch this pull request."
+            exit 0
+          fi
+          code=$(curl -sS -o /tmp/agent-merge.json -w "%{http_code}" \
+            -X PUT \
+            -H "Authorization: Bearer ${COPILOT_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2026-03-10" \
+            "https://api.github.com/agents/repos/${REPO}/pulls/${PR}/agent-merge" \
+            -d '{"allowed_actions":["fix_ci"]}')
+          echo "Agent Merge response ${code}"
+          cat /tmp/agent-merge.json
+          echo
+          case "${code}" in
+            200|201) exit 0 ;;
+            *) exit 1 ;;
+          esac
