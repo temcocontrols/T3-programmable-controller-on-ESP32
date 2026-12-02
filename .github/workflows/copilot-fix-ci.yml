@@ -1,25 +1,29 @@
-# Enroll each same-repo pull request with Copilot Agent Merge.
-# Copilot then fixes failing Actions workflows (Lint, Firmware Unit Tests,
-# Build Firmware). This does not request a review and does not merge.
+# Two checks, separate from Lint, Firmware Unit Tests, and Build Firmware.
 #
-# The token must belong to a user with a paid Copilot plan and write access
-# to this repository. Store it as the repository secret COPILOT_TOKEN
-# (classic PAT with the repo scope, or a fine-grained PAT with contents and
-# pull requests write). The repository's Copilot policy must allow automations.
-# Credits are charged to that user.
+# Copilot review asks Copilot to review the pull request as soon as it opens.
+# Copilot fix CI waits until lint, the unit tests, and the firmware build
+# finish, and starts a cloud agent only when one of them has failed.
+#
+# COPILOT_TOKEN must be a fine-grained personal access token for a user with
+# Copilot Business or Copilot Enterprise. Repository permissions: Agent tasks
+# read and write, and Pull requests read and write. Store it as the repository
+# secret COPILOT_TOKEN. The organization must allow Copilot code review and
+# the Copilot cloud agent. Usage is billed to that user. The Actions token
+# cannot start either one.
 
-name: Copilot fix CI
+name: Copilot
 
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review, synchronize]
+    types: [opened, reopened, synchronize]
 
 jobs:
-  enroll:
+  review:
+    name: Copilot review
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
-      - name: Ask Copilot to fix failing checks
+      - name: Ask Copilot to review this pull request
         env:
           COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
           REPO: ${{ github.repository }}
@@ -27,20 +31,110 @@ jobs:
         run: |
           set -eu
           if [ -z "${COPILOT_TOKEN}" ]; then
-            echo "::warning::COPILOT_TOKEN is not set, so Copilot was not asked to watch this pull request."
+            echo "::warning::COPILOT_TOKEN is not set, so Copilot was not asked to review this pull request."
             exit 0
           fi
-          code=$(curl -sS -o /tmp/agent-merge.json -w "%{http_code}" \
-            -X PUT \
+          code=$(curl -sS -o /tmp/review-response.json -w "%{http_code}" \
+            -X POST \
             -H "Authorization: Bearer ${COPILOT_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2026-03-10" \
-            "https://api.github.com/agents/repos/${REPO}/pulls/${PR}/agent-merge" \
-            -d '{"allowed_actions":["fix_ci"]}')
-          echo "Agent Merge response ${code}"
-          cat /tmp/agent-merge.json
+            "https://api.github.com/repos/${REPO}/pulls/${PR}/copilot-code-review" \
+            -d '{}')
+          echo "Copilot review response ${code}"
+          cat /tmp/review-response.json
           echo
           case "${code}" in
-            200|201) exit 0 ;;
+            201|409) exit 0 ;;
+            *) exit 1 ;;
+          esac
+
+  fix:
+    name: Copilot fix CI
+    permissions:
+      checks: read
+      contents: read
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Fix a failed lint, test, or build check
+        env:
+          COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -eu
+          deadline=$((SECONDS + 45 * 60))
+          result=waiting
+          failed=""
+          while [ "${SECONDS}" -lt "${deadline}" ]; do
+            json=$(curl -sS \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${REPO}/commits/${SHA}/check-runs?per_page=100")
+            read -r result failed <<EOF
+          $(printf '%s' "${json}" | jq -r '
+            ["lint", "build", "All Tests Passed"] as $need
+            | [ .check_runs
+                | group_by(.name)[]
+                | max_by(.started_at)
+                | select(.name as $n | $need | index($n)) ]
+            | if length < 3 then
+                "waiting"
+              elif any(.status != "completed") then
+                "waiting"
+              elif any(.conclusion != "success") then
+                "failed " + ([ .[] | select(.conclusion != "success") | .name ] | join(", "))
+              else
+                "passed"
+              end
+          ')
+          EOF
+            echo "Checks: ${result} ${failed}"
+            if [ "${result}" = "passed" ] || [ "${result}" = "failed" ]; then
+              break
+            fi
+            sleep 30
+          done
+          if [ "${result}" = "waiting" ]; then
+            echo "::warning::Lint, unit tests, and the firmware build did not all finish within 45 minutes."
+            exit 0
+          fi
+          if [ "${result}" = "passed" ]; then
+            echo "Lint, unit tests, and the firmware build passed. Copilot was not started."
+            exit 0
+          fi
+          if [ -z "${COPILOT_TOKEN}" ]; then
+            echo "::warning::${failed} failed on pull request #${PR}, but COPILOT_TOKEN is not set. Add that repository secret before Copilot can fix it."
+            exit 0
+          fi
+          PROMPT="Pull request #${PR} has a failed check: ${failed}.
+          The pull request branch is ${BRANCH} at ${SHA}.
+          Read the failed GitHub Actions log.
+          Lint is the cppcheck job in .github/workflows/lint.yml.
+          Firmware Unit Tests must pass on both Ubuntu and Windows. The gate job is All Tests Passed, in .github/workflows/unit_tests.yml.
+          Build Firmware is idf.py build, in .github/workflows/build.yml.
+          Fix the source so the failed check passes.
+          Do not skip a check, delete a test, or add a cppcheck suppression to hide the failure.
+          Commit and push the fix directly to the existing branch ${BRANCH}. Do not open a new pull request."
+          jq -n --arg prompt "${PROMPT}" --arg base "${BRANCH}" \
+            '{prompt: $prompt, base_ref: $base, create_pull_request: false}' > /tmp/task.json
+          code=$(curl -sS -o /tmp/task-response.json -w "%{http_code}" \
+            -X POST \
+            -H "Authorization: Bearer ${COPILOT_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/agents/repos/${REPO}/tasks" \
+            --data @/tmp/task.json)
+          echo "Copilot task response ${code}"
+          cat /tmp/task-response.json
+          echo
+          case "${code}" in
+            200|201|202) exit 0 ;;
             *) exit 1 ;;
           esac
