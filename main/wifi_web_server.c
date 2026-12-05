@@ -14,6 +14,7 @@
 #include "wifi.h"
 #include "flash.h"
 #include "define.h"
+#include "fw_rev.h"
 #include "wifi_web_server.h"
 #include "dynamic_display_api.h"
 
@@ -263,6 +264,45 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// GET /status - who is this board? For a technician with a browser and no T3000.
+// The revision and the build string come from fw_rev.c, the same source the
+// registers and the first line of the boot log use.
+static esp_err_t status_get_handler(httpd_req_t *req)
+{
+    char buf[256];
+    char ip[16];
+
+    // Start from the configured address. A hub on the wired path has no netif
+    // entry here, and the configured address is still the useful answer.
+    snprintf(ip, sizeof(ip), "%u.%u.%u.%u",
+             Modbus.ip_addr[0], Modbus.ip_addr[1], Modbus.ip_addr[2], Modbus.ip_addr[3]);
+
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (netif == NULL) {
+        netif = esp_netif_get_handle_from_ifkey("ETH_DEF");
+    }
+    if (netif != NULL) {
+        esp_netif_ip_info_t ip_info;
+        if (esp_netif_get_ip_info(netif, &ip_info) == ESP_OK && ip_info.ip.addr != 0) {
+            snprintf(ip, sizeof(ip), IPSTR, IP2STR(&ip_info.ip));
+        }
+    }
+
+    snprintf(buf, sizeof(buf),
+             "{\"ip\":\"%s\",\"id\":%u,\"product\":%u,\"hw\":%u,\"mini_type\":%u,"
+             "\"ver\":\"%s\",\"app\":\"%s\"}",
+             ip,
+             (unsigned)Modbus.address,
+             (unsigned)Modbus.product_model,
+             (unsigned)Modbus.hardRev,
+             (unsigned)Modbus.mini_type,
+             fw_rev_text(),
+             fw_rev_full());
+
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
+}
+
 // Start HTTP Web Server
 esp_err_t wifi_web_server_start(void)
 {
@@ -302,6 +342,14 @@ esp_err_t wifi_web_server_start(void)
             .user_ctx  = NULL
         };
         httpd_register_uri_handler(server, &save_uri);
+
+        httpd_uri_t status_uri = {
+            .uri       = "/status",
+            .method    = HTTP_GET,
+            .handler   = status_get_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &status_uri);
 
         return ESP_OK;
     }
