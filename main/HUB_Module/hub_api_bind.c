@@ -19,12 +19,10 @@
 
 #include "ud_str.h"
 #include "user_data.h"
+#include "flash.h"
 #include "HUB_Module/hub_api.h"
 
 static const char *TAG = "hub_bind";
-
-// flash.c owns these; declared here with its signature (uint16_t page).
-extern esp_err_t read_trendlog(uint16_t page_total, uint8_t seg);
 
 #define BIND_TREND_PAGES      16   // MAX_TREND_PAGE in flash.c
 #define BIND_ELEMS_PER_SEG    25   // 400 bytes / 16-byte Str_mon_element
@@ -270,13 +268,15 @@ static bool history_range(void *ctx, const char *point_id,
 
     for (int page = 0; page < BIND_TREND_PAGES; page++) {
         for (int seg = 0; seg < BIND_SEGS_PER_PAGE; seg++) {
-            if (read_trendlog((uint16_t)page, (uint8_t)seg) != ESP_OK) {
+            Str_mon_element seg_buf[BIND_ELEMS_PER_SEG];
+            if (read_trendlog_bytes((uint16_t)page, (uint8_t)seg,
+                                    seg_buf, sizeof(seg_buf)) != ESP_OK) {
                 continue;
             }
             int elems = (seg == BIND_SEGS_PER_PAGE - 1) ? BIND_ELEMS_LAST_SEG
                                                         : BIND_ELEMS_PER_SEG;
             for (int i = 0; i < elems; i++) {
-                const Str_mon_element *e = &read_mon_point_buf_from_flash[i];
+                const Str_mon_element *e = &seg_buf[i];
                 if (e->mark != 0x0a0d) {
                     continue;   // unused slot in the ring
                 }

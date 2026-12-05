@@ -2354,22 +2354,47 @@ esp_err_t save_trendlog(void)
 }
 
 
-esp_err_t read_trendlog(uint16_t page_total,uint8_t seg)
-{
-	// Find the partition map in the partition table
-	const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
-//	sprintf(debug_array,"read_trendlog page = %d, seg = %d\r",page,seg);
-//	debug_info(debug_array);
-	assert(partition != NULL);
-	//STR_flag_flash ptr_flash;
-	//U16_T base_addr;
-	U8_T loop,i;
-	uint8_t  err = 0xff;
+/* Read one trendlog segment into a buffer the caller owns.
 
-	// 400(read packet length)
-	// bacnet trasfer length is defined 400 by us
-	// total 11 packets, 400 * 10 + 96 = 4096
+   The caller passes the room, so two readers cannot overwrite each other. One
+   page holds 10 segments of 25 records and a tail segment of 6. seg 0 to 9 is a
+   full segment, seg 10 is the tail. Sizes come from the record type, not from a
+   byte count copied by hand. */
+esp_err_t read_trendlog_bytes(uint16_t page_total, uint8_t seg,
+                              void *dst, size_t dst_len)
+{
+	const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
+	const size_t full_seg = (size_t)MAX_MON_POINT_READ * sizeof(Str_mon_element);	// 400
+	const size_t tail_seg = (size_t)6 * sizeof(Str_mon_element);					// 96
+	size_t need;
 	uint8_t page;
+	esp_err_t err;
+
+	assert(partition != NULL);
+
+	if (dst == NULL)
+	{
+		return ESP_ERR_INVALID_ARG;
+	}
+
+	if (seg < 10)
+	{
+		need = full_seg;
+	}
+	else if (seg == 10)
+	{
+		need = tail_seg;
+	}
+	else
+	{
+		return ESP_ERR_INVALID_ARG;
+	}
+
+	if (dst_len < need)
+	{
+		return ESP_ERR_INVALID_SIZE;
+	}
+
 	page = page_total % MAX_TREND_PAGE;
 
 	Test[20]++;
@@ -2382,16 +2407,21 @@ esp_err_t read_trendlog(uint16_t page_total,uint8_t seg)
 		return ESP_ERR_TIMEOUT;
 	}
 
-	if(seg < 10)
-		err = esp_partition_read(partition, TRENDLOG_ADDR + page * SPI_FLASH_SEC_SIZE + seg * 400, &read_mon_point_buf_from_flash, 400);
-	else if(seg == 10)
-		err = esp_partition_read(partition, TRENDLOG_ADDR + page * SPI_FLASH_SEC_SIZE + seg * 400, &read_mon_point_buf_from_flash, 96);
-	else
-		err = 1;
+	err = esp_partition_read(partition,
+	                         TRENDLOG_ADDR + page * SPI_FLASH_SEC_SIZE + seg * 400,
+	                         dst, need);
 
 	trendlog_lock_give();
 	return err;
+}
 
+/* The original call, kept for the bacnet path. It reads into the shared buffer
+   and cannot tell two readers apart, so new code uses read_trendlog_bytes. */
+esp_err_t read_trendlog(uint16_t page_total,uint8_t seg)
+{
+	return read_trendlog_bytes(page_total, seg,
+	                           read_mon_point_buf_from_flash,
+	                           sizeof(read_mon_point_buf_from_flash));
 }
 
 
