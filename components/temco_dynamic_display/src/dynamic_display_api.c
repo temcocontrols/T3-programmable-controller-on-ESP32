@@ -180,6 +180,7 @@ static const screen_slot_t k_screen_slots[] = {
     {"ddns_screen", "DdnsScreen"},
     {"ir_blaster_screen", "IrBlaster"},
     {"ir_slot_detail_screen", "IrSlotDetail"},
+    {"hub_status_screen", "HubStatus"},
 };
 
 static const size_t k_screen_slot_count = sizeof(k_screen_slots) / sizeof(k_screen_slots[0]);
