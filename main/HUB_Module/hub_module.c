@@ -9,6 +9,7 @@
 #include "hub_lte_pppos.h"
 #include "hub_network_manager.h"
 #include "hub_api_bind.h"
+#include "hub_history_window.h"
 
 static const char *TAG = "hub_module";
 
@@ -40,6 +41,10 @@ esp_err_t hub_module_init(void)
     if (api != ESP_OK) {
         ESP_LOGW(TAG, "hub_api_bind failed: %s", esp_err_to_name(api));
     }
+
+    // What the customer's T3000 history settings ask for, against what the flash
+    // ring can hold. One line at boot; the storage layer reads the same numbers.
+    hub_history_window_note();
 
     return first_error;
 }
