@@ -38,6 +38,7 @@
 #include "screen_deploy_api.h"
 #include "ui_json_render.h"
 #include "ui_json_bind.h"
+#include "ui_json_live.h"
 #include "ui_json_events.h"
 
 #define TAG "JsonRender"
@@ -1429,6 +1430,9 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
          * (ui_<Name>/uic_<Name>) point those globals at this object instead */
         ui_json_bind_apply(w->string, o);
         register_name(w->string, o);
+        /* labels named pt_<point id> take their text from that point; see
+         * ui_json_live.c, which reads the existing point tables only */
+        if (!strcmp(sub, "label")) ui_json_live_note(w->string, o);
 
         if (jbool(w, "no_default_style")) lv_obj_remove_style_all(o);
         if (jbool(w, "hidden")) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
@@ -1674,6 +1678,7 @@ static void delete_screens(void)
     /* widgets referenced by name from the runtime code go back to the compiled
      * objects so those pointers never dangle */
     ui_json_bind_restore();
+    ui_json_live_clear();
     s_named_count = 0;
     s_keyboard_count = 0;
     s_kb_target_count = 0;
@@ -2121,4 +2126,6 @@ void ui_json_render_service(void)
     }
 
     prewarm_service();
+    /* last, so a screen that has just been shown gets its values on this pass */
+    ui_json_live_service();
 }
