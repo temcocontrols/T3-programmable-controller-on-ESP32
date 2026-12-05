@@ -22,6 +22,7 @@ idf_component_register(		SRCS
 							"HUB_Module/hub_w5500.c"
 							"flash.c"
 							"pro_info.c"
+							"fw_rev.c"
 #							"scd40.c"
 							"store.c"
 							"led_pwm.c"

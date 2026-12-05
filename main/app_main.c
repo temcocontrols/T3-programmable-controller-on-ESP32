@@ -32,6 +32,7 @@
 
 #include "define.h"
 #include "modbus.h"
+#include "fw_rev.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "wifi.h"
@@ -4860,7 +4861,7 @@ void app_main()
 	uart_init(0);
 
 #if 1
-    sprintf(debug_array,"app %u, mini_type %u, count_reboot = %u",SOFTREV,Modbus.mini_type,count_reboot);
+    snprintf(debug_array,sizeof(debug_array),"app %s, mini_type %u, count_reboot = %u",fw_rev_full(),Modbus.mini_type,count_reboot);
 	if(Modbus.mini_type == PROJECT_HUB)
 		hub_usb_serial_write((const uint8_t *)debug_array, strlen(debug_array), 20);
 	else
