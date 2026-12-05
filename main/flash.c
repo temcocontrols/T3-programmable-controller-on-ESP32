@@ -16,6 +16,7 @@
 #include "esp_partition.h"
 #include "esp_system.h"
 #include <string.h>
+#include "freertos/semphr.h"
 #include "ud_str.h"
 #include "user_data.h"
 #include "driver/uart.h"
@@ -55,6 +56,40 @@ extern uint32_t  high_spd_counter_tempbuf[32/*HI_COMMON_CHANNEL*/];
 #define TRENDLOG_LEN	0x10000
 
 #define SPI_FLASH_SEC_SIZE 4096
+
+/* ---- trendlog page lock ---------------------------------------------------
+
+   save_trendlog() runs in the monitor task. It erases one 4 KB page, then
+   writes it. read_trendlog() runs in the HTTP task and reads the same pages.
+   Nothing spaced the two apart, so a read that landed inside the erase came
+   back blank or half old, half new.
+
+   This one mutex serialises one page access at a time. It changes no stored
+   layout, no record size and no page count. Both callers keep their existing
+   signatures.
+
+   Created once in Flash_Inital(), which app_main() calls before the monitor
+   task or the HTTP server starts. If it is not there yet, both functions run
+   unlocked, as they did before.                                            */
+
+static SemaphoreHandle_t trendlog_lock = NULL;
+
+static int trendlog_lock_take(TickType_t wait)
+{
+	if (trendlog_lock == NULL)
+	{
+		return true;
+	}
+	return xSemaphoreTake(trendlog_lock, wait) == pdTRUE;
+}
+
+static void trendlog_lock_give(void)
+{
+	if (trendlog_lock != NULL)
+	{
+		(void)xSemaphoreGive(trendlog_lock);
+	}
+}
 
 esp_err_t save_uint8_to_flash(const char* key, uint8_t value)
 {
@@ -1055,6 +1090,10 @@ void Flash_Inital(void)
 	uint16_t  len = 0;
 //	ChangeFlash = 0;
 	count_write_Flash = 0;
+	if (trendlog_lock == NULL)
+	{
+		trendlog_lock = xSemaphoreCreateMutex();
+	}
 	for(loop = 0;loop < MAX_POINT_TYPE;loop++)
 	{
 		Flash_Position[loop].valid = 1;
@@ -2273,11 +2312,17 @@ esp_err_t save_trendlog(void)
 
 	assert(partition != NULL);
 
+	if (!trendlog_lock_take(portMAX_DELAY))
+	{
+		return ESP_ERR_TIMEOUT;
+	}
+
 //	sprintf(debug_array,"save_trendlog current_page = %d \r",current_page);
 //	debug_info(debug_array);
 	err = esp_partition_erase_range(partition, TRENDLOG_ADDR + (current_page % MAX_TREND_PAGE) * SPI_FLASH_SEC_SIZE, SPI_FLASH_SEC_SIZE);
 	if(err != 0)
 	{//debug_info("erase error");
+	 trendlog_lock_give();
 	 return err;//ESP_LOGI(TAG, "user  flash erase range ----%d",err);
 	}
 	//else
@@ -2287,6 +2332,7 @@ esp_err_t save_trendlog(void)
 
    if(err != 0)
    {//debug_info("flash write error");
+	   trendlog_lock_give();
 	   return err ;
    }
    //else
@@ -2303,6 +2349,7 @@ esp_err_t save_trendlog(void)
    Test[22]++;
    Test[23] = current_page;
    save_uint16_to_flash(FLASH_CURRENT_TLG_PAGE,current_page);
+   trendlog_lock_give();
 	return ESP_OK;
 }
 
@@ -2327,6 +2374,14 @@ esp_err_t read_trendlog(uint16_t page_total,uint8_t seg)
 
 	Test[20]++;
 	Test[21] = page;
+
+	/* The write side holds this lock across erase and write. Wait for it, and
+	   fail the segment rather than hand back a page that is mid-erase. */
+	if (!trendlog_lock_take(pdMS_TO_TICKS(2000)))
+	{
+		return ESP_ERR_TIMEOUT;
+	}
+
 	if(seg < 10)
 		err = esp_partition_read(partition, TRENDLOG_ADDR + page * SPI_FLASH_SEC_SIZE + seg * 400, &read_mon_point_buf_from_flash, 400);
 	else if(seg == 10)
@@ -2334,6 +2389,7 @@ esp_err_t read_trendlog(uint16_t page_total,uint8_t seg)
 	else
 		err = 1;
 
+	trendlog_lock_give();
 	return err;
 
 }
