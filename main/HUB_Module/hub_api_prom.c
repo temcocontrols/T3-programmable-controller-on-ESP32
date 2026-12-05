@@ -468,7 +468,12 @@ esp_err_t hub_api_attach(void *existing_server_handle)
         return ESP_ERR_INVALID_ARG;
     }
     s_server = (httpd_handle_t)existing_server_handle;
-    return register_all(s_server);
+    esp_err_t err = register_all(s_server);
+    if (err == ESP_OK) {
+        s_started = true;
+        ESP_LOGI(TAG, "hub api attached to the web server on :80 (/metrics, /api/v1/*)");
+    }
+    return err;
 }
 
 esp_err_t hub_api_start(void)
@@ -476,32 +481,12 @@ esp_err_t hub_api_start(void)
     if (s_started) {
         return ESP_OK;
     }
-    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.server_port      = 80;
-    cfg.lru_purge_enable = true;
-    cfg.stack_size       = 6144;
-    cfg.max_uri_handlers = 12;
-    cfg.uri_match_fn     = httpd_uri_match_wildcard;
-
-    esp_err_t err = httpd_start(&s_server, &cfg);
-    if (err != ESP_OK) {
-        // wifi_web_server.c already owns port 80 on this firmware. Rather than
-        // fight it for the handle, take the next port and say so loudly, so
-        // whoever wires this up knows where to point Grafana.
-        ESP_LOGW(TAG, "port 80 unavailable (%s), falling back to 8080",
-                 esp_err_to_name(err));
-        cfg.server_port = 8080;
-        err = httpd_start(&s_server, &cfg);
-    }
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "httpd_start failed: %s", esp_err_to_name(err));
-        return err;
-    }
-    err = register_all(s_server);
-    if (err == ESP_OK) {
-        s_started = true;
-        ESP_LOGI(TAG, "hub api listening on :%d (/metrics, /api/v1/*)",
-                 (int)cfg.server_port);
-    }
-    return err;
+    // This firmware has one HTTP server and wifi_web_server.c owns it on port 80.
+    // Starting a second one used to produce a split surface: whichever caller ran
+    // first won port 80 and the other one either moved to 8080 or failed, so the
+    // config page and /metrics were never on the same origin. Stay deferred and
+    // let the web server hand us its handle through hub_api_attach() once its own
+    // handlers are registered.
+    ESP_LOGI(TAG, "hub api deferred until the web server attaches it");
+    return ESP_ERR_INVALID_STATE;
 }

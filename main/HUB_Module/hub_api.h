@@ -62,12 +62,17 @@ void hub_api_set_history_reader(hub_api_history_iter_t rd);
 typedef uint32_t (*hub_api_clock_t)(void);
 void hub_api_set_clock(hub_api_clock_t clk);
 
-// Start the HTTP server (or attach handlers to an already running one).
-// Safe to call once; repeated calls return ESP_OK.
+// Register the provider callbacks and bring the API up.
+// This layer owns no server. It returns ESP_ERR_INVALID_STATE while no server
+// has been handed to it, which is the normal case at boot: wifi_web_server.c
+// owns port 80 and calls hub_api_attach() with its handle once its own handlers
+// are registered. ESP_ERR_INVALID_STATE therefore means "deferred", not "failed".
 esp_err_t hub_api_start(void);
 
-// Register handlers on an existing httpd handle instead of starting our own.
-// Use this when wifi_web_server.c already owns port 80.
+// Register handlers on an existing httpd handle. This is the only way the API
+// becomes reachable, so the whole surface answers on the same origin and port as
+// the rest of the web UI. Safe to call once; repeated calls re-register and the
+// duplicate URI error is ignored.
 esp_err_t hub_api_attach(void *existing_server_handle);
 
 #ifdef __cplusplus
