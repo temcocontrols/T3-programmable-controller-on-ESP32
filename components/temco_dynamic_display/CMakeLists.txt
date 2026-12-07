@@ -30,6 +30,7 @@ idf_component_register(
         "DefaultScreens/ddns_screen.json"
         "DefaultScreens/ir_blaster_screen.json"
         "DefaultScreens/ir_slot_detail_screen.json"
+        "DefaultScreens/hub_status_screen.json"
         "DefaultImages/power_symbol_30.json"
         "DefaultImages/calendar_40.json"
         "DefaultImages/control_panel_40.json"
