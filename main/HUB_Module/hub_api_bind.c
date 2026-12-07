@@ -19,6 +19,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 
 #include "ud_str.h"
 #include "user_data.h"
@@ -34,7 +35,7 @@ extern esp_err_t read_trendlog_bytes(uint16_t page_total, uint8_t seg,
 extern uint16_t trendlog_pages_for_range(uint32_t t_from, uint32_t t_to,
                                          uint16_t *out, uint16_t out_max);
 
-#define BIND_TREND_MAX_PAGES  1024   // 4 MB ring; the legacy window reports 16
+#define BIND_TREND_MAX_PAGES  4096   // 16 MB ring; the legacy window reports 16
 #define BIND_ELEMS_PER_SEG    25   // 400 bytes / 16-byte Str_mon_element
 #define BIND_ELEMS_LAST_SEG    6   // 96 bytes / 16
 #define BIND_SEGS_PER_PAGE    11   // 10 full segments plus the tail
@@ -292,7 +293,18 @@ static bool history_range(void *ctx, const char *point_id,
      * this is what keeps a four megabyte trendlog as cheap to query as the old
      * sixty-four kilobyte one: a one hour window is a handful of pages, not a
      * walk of the whole ring. */
-    static uint16_t pages[BIND_TREND_MAX_PAGES];
+    static uint16_t *pages = NULL;   // 8 KB, taken once, PSRAM preferred
+    if (pages == NULL) {
+        pages = (uint16_t *)heap_caps_malloc(BIND_TREND_MAX_PAGES * sizeof(uint16_t),
+                                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (pages == NULL) {
+            pages = (uint16_t *)malloc(BIND_TREND_MAX_PAGES * sizeof(uint16_t));
+        }
+        if (pages == NULL) {
+            if (s_hist_lock != NULL) xSemaphoreGive(s_hist_lock);
+            return false;
+        }
+    }
     uint16_t page_count = trendlog_pages_for_range(t_from, t_to, pages, BIND_TREND_MAX_PAGES);
 
     for (uint16_t pi = 0; pi < page_count; pi++) {
