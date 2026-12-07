@@ -453,34 +453,128 @@ static esp_err_t h_query(httpd_req_t *req)
 
 // -------------------------------------------------------------- /query_range
 
+// One series per point, with every sample of that point inside it.
+//
+// The first version emitted a one-sample series per trendlog record. That is
+// valid JSON but it is not what Grafana plots: the Prometheus datasource keys a
+// series by its labels, so repeated series with the same name collapse into one
+// and all but the first sample disappear. Grouping therefore has to happen
+// here. The reader stays a stream, and this layer collects, orders and folds.
+//
+// Cost: one buffer in PSRAM, capped. When the cap is reached the read stops and
+// the response says so in "warnings"; Grafana accepts that field.
+
+#define QR_MAX_GROUPS   32
+#define QR_MAX_SAMPLES  4096
+
 typedef struct {
-    sb_t *sb;
-    bool  first;
-} matrix_ctx_t;
+    uint32_t ts;
+    float    v;
+    uint16_t grp;
+    bool     valid;
+} qr_sample_t;
 
-static bool history_emit(void *ctx, const hub_api_point_t *pt)
+typedef struct {
+    char     id[40];
+} qr_group_t;
+
+typedef struct {
+    qr_group_t  *groups;
+    qr_sample_t *samples;
+    uint16_t     n_groups;
+    uint16_t     n_samples;
+    bool         truncated;
+} qr_ctx_t;
+
+static int qr_group_for(qr_ctx_t *c, const char *point_id)
 {
-    matrix_ctx_t *m = (matrix_ctx_t *)ctx;
-    char name[64];
-    char val[32];
-    metric_name(name, sizeof(name), pt->point_id);
-    format_value(val, sizeof(val), pt);
-
-    if (!m->first) {
-        sb_puts(m->sb, ",");
+    for (uint16_t i = 0; i < c->n_groups; i++) {
+        if (strcmp(c->groups[i].id, point_id) == 0) {
+            return (int)i;
+        }
     }
-    m->first = false;
+    if (c->n_groups >= QR_MAX_GROUPS) {
+        return -1;
+    }
+    strncpy(c->groups[c->n_groups].id, point_id, sizeof(c->groups[0].id) - 1);
+    c->groups[c->n_groups].id[sizeof(c->groups[0].id) - 1] = '\0';
+    return (int)c->n_groups++;
+}
 
-    sb_puts(m->sb, "{\"metric\":{\"__name__\":\"");
-    sb_puts(m->sb, name);
-    sb_puts(m->sb, "\",\"point\":\"");
-    sb_json_escape(m->sb, pt->point_id != NULL ? pt->point_id : "");
-    sb_puts(m->sb, "\"},\"values\":[[");
+static bool qr_collect(void *ctx, const hub_api_point_t *pt)
+{
+    qr_ctx_t *c = (qr_ctx_t *)ctx;
+    if (pt->point_id == NULL) {
+        return true;
+    }
+    int g = qr_group_for(c, pt->point_id);
+    if (g < 0) {
+        c->truncated = true;
+        return true;   // keep the groups we have, skip the rest
+    }
+    if (c->n_samples >= QR_MAX_SAMPLES) {
+        c->truncated = true;
+        return false;  // stop the reader; further records cannot be reported
+    }
+    qr_sample_t *s = &c->samples[c->n_samples++];
     // Historical sample time comes from the trendlog record itself
     // (Str_mon_element.time). ts == 0 means the reader did not supply one.
-    uint32_t t = (pt->ts != 0) ? pt->ts : api_now();
-    sb_printf(m->sb, "%u,\"%s\"]]}", (unsigned)t, val);
+    s->ts    = (pt->ts != 0) ? pt->ts : api_now();
+    s->v     = pt->value;
+    s->valid = pt->valid;
+    s->grp   = (uint16_t)g;
     return true;
+}
+
+static int qr_cmp(const void *a, const void *b)
+{
+    const qr_sample_t *x = (const qr_sample_t *)a;
+    const qr_sample_t *y = (const qr_sample_t *)b;
+    if (x->grp != y->grp) {
+        return (int)x->grp - (int)y->grp;
+    }
+    if (x->ts < y->ts) return -1;
+    if (x->ts > y->ts) return 1;
+    return 0;
+}
+
+static void qr_emit(sb_t *sb, const qr_ctx_t *c)
+{
+    sb_puts(sb, "{\"status\":\"success\",\"data\":{\"resultType\":\"matrix\",\"result\":[");
+    uint16_t i = 0;
+    bool first_series = true;
+    while (i < c->n_samples) {
+        uint16_t g = c->samples[i].grp;
+        char name[64];
+        metric_name(name, sizeof(name), c->groups[g].id);
+
+        if (!first_series) {
+            sb_puts(sb, ",");
+        }
+        first_series = false;
+
+        sb_puts(sb, "{\"metric\":{\"__name__\":\"");
+        sb_puts(sb, name);
+        sb_puts(sb, "\",\"point\":\"");
+        sb_json_escape(sb, c->groups[g].id);
+        sb_puts(sb, "\"},\"values\":[");
+
+        bool first_value = true;
+        while (i < c->n_samples && c->samples[i].grp == g) {
+            const qr_sample_t *s = &c->samples[i++];
+            if (!first_value) {
+                sb_puts(sb, ",");
+            }
+            first_value = false;
+            if (s->valid) {
+                sb_printf(sb, "[%u,\"%.4f\"]", (unsigned)s->ts, (double)s->v);
+            } else {
+                sb_printf(sb, "[%u,\"NaN\"]", (unsigned)s->ts);
+            }
+        }
+        sb_puts(sb, "]}");
+    }
+    sb_puts(sb, "]}}");
 }
 
 static esp_err_t h_query_range(httpd_req_t *req)
@@ -508,13 +602,43 @@ static esp_err_t h_query_range(httpd_req_t *req)
     if (!sb_init(&sb, HUB_API_MAX_RESPONSE)) {
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
     }
-    matrix_ctx_t ctx = { .sb = &sb, .first = true };
+    qr_ctx_t ctx = { 0 };
+    ctx.groups  = heap_caps_calloc(QR_MAX_GROUPS, sizeof(qr_group_t),
+                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (ctx.groups == NULL) {
+        ctx.groups = calloc(QR_MAX_GROUPS, sizeof(qr_group_t));
+    }
+    ctx.samples = heap_caps_malloc(QR_MAX_SAMPLES * sizeof(qr_sample_t),
+                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (ctx.samples == NULL) {
+        ctx.samples = malloc(QR_MAX_SAMPLES * sizeof(qr_sample_t));
+    }
+    if (ctx.groups == NULL || ctx.samples == NULL) {
+        free(ctx.groups);
+        free(ctx.samples);
+        sb_free(&sb);
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+    }
+
     uint32_t t_from = st[0] ? (uint32_t)strtoul(st, NULL, 10) : 0;
     uint32_t t_to   = en[0] ? (uint32_t)strtoul(en, NULL, 10) : 0;
 
-    sb_puts(&sb, "{\"status\":\"success\",\"data\":{\"resultType\":\"matrix\",\"result\":[");
-    s_history_rd(&ctx, q[0] ? q : NULL, t_from, t_to, history_emit, &ctx);
-    sb_puts(&sb, "]}}");
+    s_history_rd(&ctx, q[0] ? q : NULL, t_from, t_to, qr_collect, &ctx);
+    if (ctx.n_samples > 1) {
+        qsort(ctx.samples, ctx.n_samples, sizeof(qr_sample_t), qr_cmp);
+    }
+    qr_emit(&sb, &ctx);
+    if (ctx.truncated && !sb.overflow) {
+        // Prometheus permits warnings next to data. A consumer that ignores the
+        // field still plots what fit.
+        sb.len -= 2;  // reopen the data object: drop the closing "}}"
+        sb.buf[sb.len] = '\0';
+        sb_puts(&sb, "},\"warnings\":[\"response truncated at ");
+        sb_printf(&sb, "%u samples\"]}", (unsigned)QR_MAX_SAMPLES);
+    }
+
+    free(ctx.groups);
+    free(ctx.samples);
 
     httpd_resp_set_type(req, "application/json");
     esp_err_t err = httpd_resp_send(req, sb.buf, sb.len);
