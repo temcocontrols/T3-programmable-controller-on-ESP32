@@ -13,6 +13,13 @@
 
 struct _lv_obj_t;
 
+/* Trend charts read in tenths, so a 21.4 kW point is stored as 214 and the
+ * line keeps one decimal of resolution. The design range in the JSON (min, max)
+ * is multiplied by this before it reaches LVGL. */
+#define UI_JSON_CHART_SCALE       10
+#define UI_JSON_CHART_MAX_POINTS  128
+#define UI_JSON_CHART_DEF_POINTS  60
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -20,6 +27,11 @@ extern "C" {
 /* Called by the renderer for each label it builds.  Cheap: most names return
  * immediately because they do not carry the prefix. */
 void ui_json_live_note(const char *name, struct _lv_obj_t *obj);
+
+/* Called by the renderer for each chart it builds.  The design name is
+ * "trend_<point id>" (trend_AI5); the series is filled from that point's
+ * existing trendlog records, never from a second history store. */
+void ui_json_chart_note(const char *name, struct _lv_obj_t *obj);
 
 /* Called by the renderer when the built screens are deleted, so no entry keeps
  * a pointer to a freed object. */

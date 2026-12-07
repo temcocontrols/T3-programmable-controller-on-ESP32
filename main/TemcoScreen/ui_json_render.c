@@ -1122,6 +1122,36 @@ static lv_obj_t *create_widget(lv_obj_t *parent, const char *sub, const cJSON *w
         if (hdr && !strcmp(hdr, "Arrow")) lv_calendar_header_arrow_create(o);
         else if (hdr && !strcmp(hdr, "Dropdown")) lv_calendar_header_dropdown_create(o);
         lv_obj_add_flag(o, LV_OBJ_FLAG_CHECKABLE);
+    } else if (!strcmp(sub, "chart")) {
+        /* Trend line over one point's existing trendlog records. The design name
+         * is trend_<point id> (trend_AI5); ui_json_live.c fills the series from
+         * the same history reader /api/v1/query_range uses, so the panel and
+         * Grafana draw the same samples. No series data is stored in the JSON:
+         * the design only says how many points, which range and which colour. */
+        o = lv_chart_create(parent);
+        int pts = jint(w, "points", 0);
+        if (pts < 2 || pts > UI_JSON_CHART_MAX_POINTS) pts = UI_JSON_CHART_DEF_POINTS;
+
+        lv_chart_set_type(o, LV_CHART_TYPE_LINE);
+        lv_chart_set_point_count(o, (uint32_t)pts);
+        lv_chart_set_update_mode(o, LV_CHART_UPDATE_MODE_SHIFT);
+
+        int lo = jint(w, "min", 0);
+        int hi = jint(w, "max", 100);
+        if (hi <= lo) { lo = 0; hi = 100; }
+        lv_chart_set_axis_range(o, LV_CHART_AXIS_PRIMARY_Y,
+                                (int32_t)lo * UI_JSON_CHART_SCALE,
+                                (int32_t)hi * UI_JSON_CHART_SCALE);
+        lv_chart_set_div_line_count(o, 3, 0);
+
+        lv_color_t col = parse_color(jstr(w, "line_color"));
+        if (col.blue == 0 && col.green == 0 && col.red == 0) col = lv_color_hex(0x3ECF8E);
+        lv_chart_add_series(o, col, LV_CHART_AXIS_PRIMARY_Y);
+
+        /* A chart is a read-only picture: it must never eat a swipe meant for
+         * the screen change underneath it. */
+        lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
     } else {
         /* panel, screen content and anything not modelled yet */
         o = lv_obj_create(parent);
@@ -1433,6 +1463,8 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
         /* labels named pt_<point id> take their text from that point; see
          * ui_json_live.c, which reads the existing point tables only */
         if (!strcmp(sub, "label")) ui_json_live_note(w->string, o);
+        /* charts named trend_<point id> draw that point's stored history */
+        else if (!strcmp(sub, "chart")) ui_json_chart_note(w->string, o);
 
         if (jbool(w, "no_default_style")) lv_obj_remove_style_all(o);
         if (jbool(w, "hidden")) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);

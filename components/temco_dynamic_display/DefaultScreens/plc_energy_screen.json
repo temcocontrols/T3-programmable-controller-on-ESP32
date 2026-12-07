@@ -2,9 +2,9 @@
   "bg_color": "#000000",
   "bitmaps": ["leftarrow"],
   "fonts": [
+    ["lv_font_montserrat_16", 16],
     ["lv_font_montserrat_18", 18],
-    ["lv_font_montserrat_20", 20],
-    ["lv_font_montserrat_30", 30]
+    ["lv_font_montserrat_20", 20]
   ],
   "widgets": {
     "PlcEnergy": {
@@ -81,10 +81,10 @@
           "sub_type": "panel",
           "text_type": "literal",
           "width": 460,
-          "height": 220,
+          "height": 156,
           "x_pos": 0,
-          "y_pos": 8,
-          "align": "center",
+          "y_pos": 44,
+          "align": "top_mid",
           "obj_text": "",
           "bg_opa": 0,
           "scrollable": false,
@@ -94,7 +94,7 @@
               "sub_type": "panel",
               "text_type": "literal",
               "width": 460,
-              "height": 46,
+              "height": 36,
               "x_pos": 0,
               "y_pos": 0,
               "align": "top_left",
@@ -112,7 +112,7 @@
                   "y_pos": 0,
                   "align": "left_mid",
                   "obj_text": "Solar",
-                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#8B98A7" } } }
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_16", "text_color": "#8B98A7" } } }
                 },
                 "pt_AI5": {
                   "type": "Widget",
@@ -124,7 +124,7 @@
                   "y_pos": 0,
                   "align": "right_mid",
                   "obj_text": "--",
-                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_20", "text_color": "#3ECF8E" } } }
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#3ECF8E" } } }
                 }
               }
             },
@@ -133,9 +133,9 @@
               "sub_type": "panel",
               "text_type": "literal",
               "width": 460,
-              "height": 46,
+              "height": 36,
               "x_pos": 0,
-              "y_pos": 56,
+              "y_pos": 40,
               "align": "top_left",
               "obj_text": "",
               "scrollable": false,
@@ -151,7 +151,7 @@
                   "y_pos": 0,
                   "align": "left_mid",
                   "obj_text": "Battery",
-                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#8B98A7" } } }
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_16", "text_color": "#8B98A7" } } }
                 },
                 "pt_AI6": {
                   "type": "Widget",
@@ -163,7 +163,7 @@
                   "y_pos": 0,
                   "align": "right_mid",
                   "obj_text": "--",
-                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_20", "text_color": "#3ECF8E" } } }
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#3ECF8E" } } }
                 }
               }
             },
@@ -172,9 +172,9 @@
               "sub_type": "panel",
               "text_type": "literal",
               "width": 460,
-              "height": 46,
+              "height": 36,
               "x_pos": 0,
-              "y_pos": 112,
+              "y_pos": 80,
               "align": "top_left",
               "obj_text": "",
               "scrollable": false,
@@ -190,7 +190,7 @@
                   "y_pos": 0,
                   "align": "left_mid",
                   "obj_text": "Environmental",
-                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#8B98A7" } } }
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_16", "text_color": "#8B98A7" } } }
                 },
                 "pt_AI7": {
                   "type": "Widget",
@@ -202,7 +202,7 @@
                   "y_pos": 0,
                   "align": "right_mid",
                   "obj_text": "--",
-                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_20", "text_color": "#3ECF8E" } } }
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#3ECF8E" } } }
                 }
               }
             },
@@ -211,9 +211,9 @@
               "sub_type": "panel",
               "text_type": "literal",
               "width": 460,
-              "height": 46,
+              "height": 36,
               "x_pos": 0,
-              "y_pos": 168,
+              "y_pos": 120,
               "align": "top_left",
               "obj_text": "",
               "scrollable": false,
@@ -229,7 +229,7 @@
                   "y_pos": 0,
                   "align": "left_mid",
                   "obj_text": "Wind",
-                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#8B98A7" } } }
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_16", "text_color": "#8B98A7" } } }
                 },
                 "pt_AI8": {
                   "type": "Widget",
@@ -241,11 +241,39 @@
                   "y_pos": 0,
                   "align": "right_mid",
                   "obj_text": "--",
-                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_20", "text_color": "#3ECF8E" } } }
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#3ECF8E" } } }
                 }
               }
             }
           }
+        },
+        "PlcEnergyTrendCap": {
+          "type": "Widget",
+          "sub_type": "label",
+          "text_type": "literal",
+          "width": 460,
+          "height": 14,
+          "x_pos": 0,
+          "y_pos": 202,
+          "align": "top_mid",
+          "obj_text": "Solar last hour",
+          "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_16", "text_color": "#8B98A7" } } }
+        },
+        "trend_AI5": {
+          "type": "Widget",
+          "sub_type": "chart",
+          "text_type": "literal",
+          "width": 460,
+          "height": 100,
+          "x_pos": 0,
+          "y_pos": 218,
+          "align": "top_mid",
+          "obj_text": "",
+          "points": 60,
+          "min": 0,
+          "max": 20,
+          "line_color": "#3ECF8E",
+          "style": { "MAIN": { "DEFAULT": { "bg_color": "#0B0F13", "border_side": "none" } } }
         }
       }
     }
