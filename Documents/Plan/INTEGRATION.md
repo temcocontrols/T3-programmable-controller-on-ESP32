@@ -116,3 +116,19 @@ app-only update boots and keeps the legacy 16-page history.
 
 Bench bring-up on a real board. No `plc/*` branch has ever run on hardware, and
 this one is the first that has all of them at once.
+
+## Addendum: three later branches on top
+
+`plc/integration` was fast-forwarded to `c4d1580`, which adds three branches in
+a chain. The image builds the same way and is 3,526,624 bytes.
+
+| Branch | Commit | What it changes |
+| --- | --- | --- |
+| `plc/query-range-group` | 9cd5560 | `query_range` returns one series per point, not one per record |
+| `plc/site-page` | 3a6cacf | `/hub` dashboard served from the image |
+| `plc/bench-bringup` | c4d1580 | `Documents/Bench/hub_bringup.ps1` and its mock |
+
+The first is a correctness fix without which Grafana plots a single dot. The
+second is what a site looks at once the CM5 is gone. The third is how the two
+get proven on a board.
+
