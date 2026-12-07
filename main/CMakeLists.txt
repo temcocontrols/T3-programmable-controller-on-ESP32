@@ -68,6 +68,7 @@ idf_component_register(		SRCS
 							"HUB_Module/hub_snmp.c"
 							"HUB_Module/hub_api_prom.c"
 							"HUB_Module/hub_api_bind.c"
+							"HUB_Module/hub_api_tls.c"
 							"HUB_Module/hub_senml.c"
 							"lcdTheme.c"
 							"DisHomeScreen.c"
@@ -106,6 +107,7 @@ idf_component_register(		SRCS
 						esp_http_client
 						esp_http_server
 						esp_https_ota
+						esp_https_server
 						json
 						mqtt
 						esp_netif
@@ -125,6 +127,7 @@ idf_component_register(		SRCS
 						snmp_agent
 						${IR_BLASTER_REQUIRES}
 			PRIV_REQUIRES espressif__esp_modem
+			EMBED_TXTFILES "HUB_Module/api_cert.pem" "HUB_Module/api_key.pem"
 							)
 
 # Auto-include all .c files from TemcoScreen subdirectory

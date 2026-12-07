@@ -9,6 +9,7 @@
 #include "hub_lte_pppos.h"
 #include "hub_network_manager.h"
 #include "hub_api_bind.h"
+#include "hub_api_tls.h"
 
 static const char *TAG = "hub_module";
 
@@ -39,6 +40,14 @@ esp_err_t hub_module_init(void)
     esp_err_t api = hub_api_bind();
     if (api != ESP_OK) {
         ESP_LOGW(TAG, "hub_api_bind failed: %s", esp_err_to_name(api));
+    }
+
+    // Same handlers again on 443, for a customer whose scanner refuses plain
+    // HTTP. A failure here leaves the HTTP listener untouched and must not stop
+    // the boot: Modbus and the screens do not depend on this port.
+    esp_err_t tls = hub_api_tls_start();
+    if (tls != ESP_OK) {
+        ESP_LOGW(TAG, "hub_api_tls_start failed: %s", esp_err_to_name(tls));
     }
 
     return first_error;
