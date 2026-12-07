@@ -398,6 +398,37 @@ esp_err_t wifi_web_server_start(void)
     return ESP_FAIL;
 }
 
+/* A hub with the W5500 populated never takes the path that starts this server.
+ * Both of its call sites in wifi.c are WiFi events: SoftAP when there are no
+ * credentials, and the connect or fail branches of the station. A wired hub has
+ * neither, so it answers Modbus on 502 and serves nothing else, which is
+ * exactly the set of surfaces the PLC image is meant to add to the site.
+ *
+ * Seen in the office: a PROJECT_HUB on the wire, identity registers readable,
+ * port 502 open, port 80 closed. Started from the Ethernet address instead, and
+ * started directly as well because the address may already be up by the time
+ * this runs. */
+static void eth_got_ip_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    (void)arg; (void)data;
+    if (base == IP_EVENT && id == IP_EVENT_ETH_GOT_IP) {
+        ESP_LOGI(TAG, "Ethernet address up: starting the web server");
+        wifi_web_server_start();
+    }
+}
+
+esp_err_t wifi_web_server_watch_ethernet(void)
+{
+    esp_err_t ret = esp_event_handler_instance_register(IP_EVENT, IP_EVENT_ETH_GOT_IP,
+                                                        eth_got_ip_handler, NULL, NULL);
+    if (ret != ESP_OK) {
+        /* Not fatal: the direct start below still brings the server up. What is
+         * lost is recovery from a link bounce. */
+        ESP_LOGE(TAG, "ETH address handler register failed: %s", esp_err_to_name(ret));
+    }
+    return wifi_web_server_start();
+}
+
 // Stop HTTP Web Server
 void wifi_web_server_stop(void)
 {

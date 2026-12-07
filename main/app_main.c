@@ -36,6 +36,7 @@
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "wifi.h"
+#include "wifi_web_server.h"
 #include "ethernet_task.h"
 #include "flash.h"
 #include "rtc.h"
@@ -4896,6 +4897,12 @@ void app_main()
 	}
 
     flag_ethernet_initial = ethernet_init();
+    /* A wired hub has no WiFi event to start the web server from, so port 80
+     * would stay closed and the box would answer Modbus and nothing else. The
+     * TSTATs keep their own path: only the hub is started here. */
+    if (Modbus.mini_type == PROJECT_HUB) {
+        wifi_web_server_watch_ethernet();
+    }
 
 	xTaskCreate(wifi_task, "wifi_task", 6000, NULL, 5, &main_task_handle[1]);
 
