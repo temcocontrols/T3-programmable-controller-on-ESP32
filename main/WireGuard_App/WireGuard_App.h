@@ -63,6 +63,33 @@ bool wireguard_app_is_ready(void);
 void wireguard_app_request_reload(void);
 
 /**
+ * @brief Tunnel state, as read on Modbus register 2210.
+ *
+ * Read-only. It is derived from the existing flags and stored now here,
+ * so T3000, BACnet and the local screen see one answer.
+ */
+typedef enum {
+    WIREGUARD_STATE_DISABLED = 0,   /* wireguard_enable is 0 */
+    WIREGUARD_STATE_INCOMPLETE = 1, /* enabled, keys or addresses missing */
+    WIREGUARD_STATE_NO_UNDERLAY = 2,/* enabled, no Wi-Fi and no LTE path */
+    WIREGUARD_STATE_CONNECTING = 3, /* tunnel started, peer not yet up */
+    WIREGUARD_STATE_UP = 4,         /* handshake done, default route set */
+} wireguard_state_t;
+
+/** Underlay in use, as read on Modbus register 2211. */
+typedef enum {
+    WIREGUARD_UNDERLAY_NONE = 0,
+    WIREGUARD_UNDERLAY_WIFI = 1,
+    WIREGUARD_UNDERLAY_GSM = 2,
+} wireguard_underlay_t;
+
+/** @brief Tunnel state for register 2210. */
+uint16_t wireguard_app_state(void);
+
+/** @brief Active underlay for register 2211. */
+uint16_t wireguard_app_underlay(void);
+
+/**
  * @brief Set the WireGuard interface as the default route.
  *
  * @param ctx WireGuard context instance.

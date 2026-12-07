@@ -38,6 +38,7 @@ static volatile bool s_wireguard_ready = false;
 static volatile bool s_wireguard_reload = false;
 static esp_ping_handle_t s_ping = NULL;
 static TaskHandle_t s_wireguard_gw_task = NULL;
+static volatile uint16_t s_underlay = WIREGUARD_UNDERLAY_NONE;
 
 #define WIREGUARD_GW_STACK_SIZE   4096
 #define WIREGUARD_GW_TASK_PRIO    (tskIDLE_PRIORITY + 2)
@@ -72,6 +73,7 @@ static bool wireguard_auto_underlay_ready(const char **underlay_name)
         if (underlay_name != NULL) {
             *underlay_name = "wifi";
         }
+        s_underlay = WIREGUARD_UNDERLAY_WIFI;
         return true;
     }
 
@@ -79,9 +81,11 @@ static bool wireguard_auto_underlay_ready(const char **underlay_name)
         if (underlay_name != NULL) {
             *underlay_name = "gsm";
         }
+        s_underlay = WIREGUARD_UNDERLAY_GSM;
         return true;
     }
 
+    s_underlay = WIREGUARD_UNDERLAY_NONE;
     return false;
 }
 
@@ -196,6 +200,14 @@ uint16_t wireguard_read_by_block(uint16_t addr)
     {
 		item = addr - MODBUS_WIREGUARD_PEER_IP1;
 		return wireguard_point.reg.wireguard_peer_ip[item];
+	}
+	else if (addr == MODBUS_WIREGUARD_STATE)
+	{
+		return wireguard_app_state();
+	}
+	else if (addr == MODBUS_WIREGUARD_UNDERLAY_ACTIVE)
+	{
+		return wireguard_app_underlay();
 	}
 
 	return 0;
@@ -341,6 +353,31 @@ void wireguard_app_request_reload(void)
 {
     s_wireguard_ready = false;
     s_wireguard_reload = true;
+}
+
+uint16_t wireguard_app_underlay(void)
+{
+    return s_underlay;
+}
+
+/* Read-only, derived from the flags the gateway task already keeps. No second
+ * state store: enable, config validity, underlay and ready are the same values
+ * that decide whether the tunnel runs. */
+uint16_t wireguard_app_state(void)
+{
+    if (wireguard_point.reg.wireguard_enable == 0) {
+        return WIREGUARD_STATE_DISABLED;
+    }
+
+    if (!wireguard_config_valid()) {
+        return WIREGUARD_STATE_INCOMPLETE;
+    }
+
+    if (s_underlay == WIREGUARD_UNDERLAY_NONE) {
+        return WIREGUARD_STATE_NO_UNDERLAY;
+    }
+
+    return s_wireguard_ready ? WIREGUARD_STATE_UP : WIREGUARD_STATE_CONNECTING;
 }
 
 static bool wireguard_app_load_config(void)
