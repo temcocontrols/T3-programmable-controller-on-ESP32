@@ -231,8 +231,17 @@ static bool metrics_emit(void *ctx, const hub_api_point_t *pt)
     return true;
 }
 
+// The whole surface is anonymous and read-only, so a page on another origin may
+// read it. GET without custom headers is a simple request, so this one header is
+// all a browser needs; there is no preflight and no OPTIONS handler to add.
+static void add_cors(httpd_req_t *req)
+{
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+}
+
 static esp_err_t h_metrics(httpd_req_t *req)
 {
+    add_cors(req);
     if (s_point_iter == NULL) {
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no point source");
     }
@@ -279,6 +288,7 @@ static bool series_emit(void *ctx, const hub_api_point_t *pt)
 
 static esp_err_t h_series(httpd_req_t *req)
 {
+    add_cors(req);
     if (s_point_iter == NULL) {
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no point source");
     }
@@ -299,9 +309,68 @@ static esp_err_t h_series(httpd_req_t *req)
 
 static esp_err_t h_labels(httpd_req_t *req)
 {
+    add_cors(req);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req,
         "{\"status\":\"success\",\"data\":[\"__name__\",\"point\",\"unit\"]}");
+}
+
+// ------------------------------------------------------------- /api/v1/points
+
+// Plain JSON view of the point list for anything that is not a Prometheus
+// client: the screen editor's point picker, a customer's own page, a quick curl.
+// Same walker, same ids, same values as /metrics, so the two can never disagree.
+typedef struct {
+    sb_t *sb;
+    bool  first;
+} points_ctx_t;
+
+static bool points_emit(void *ctx, const hub_api_point_t *pt)
+{
+    points_ctx_t *c = (points_ctx_t *)ctx;
+    char val[32];
+    format_value(val, sizeof(val), pt);
+
+    if (!c->first) {
+        sb_puts(c->sb, ",");
+    }
+    c->first = false;
+
+    sb_puts(c->sb, "{\"id\":\"");
+    sb_json_escape(c->sb, pt->point_id != NULL ? pt->point_id : "");
+    sb_puts(c->sb, "\",\"name\":\"");
+    sb_json_escape(c->sb, pt->name != NULL ? pt->name : "");
+    sb_puts(c->sb, "\",\"unit\":\"");
+    sb_json_escape(c->sb, pt->unit != NULL ? pt->unit : "");
+    sb_puts(c->sb, "\",\"valid\":");
+    sb_puts(c->sb, pt->valid ? "true" : "false");
+    sb_puts(c->sb, ",\"ts\":");
+    sb_printf(c->sb, "%u", (unsigned)(pt->ts != 0 ? pt->ts : api_now()));
+    sb_puts(c->sb, ",\"value\":\"");
+    sb_puts(c->sb, val);
+    sb_puts(c->sb, "\"}");
+    return true;
+}
+
+static esp_err_t h_points(httpd_req_t *req)
+{
+    add_cors(req);
+    if (s_point_iter == NULL) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no point source");
+    }
+    sb_t sb;
+    if (!sb_init(&sb, HUB_API_MAX_RESPONSE)) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+    }
+    points_ctx_t ctx = { .sb = &sb, .first = true };
+    sb_puts(&sb, "{\"status\":\"success\",\"data\":[");
+    s_point_iter(&ctx, points_emit);
+    sb_puts(&sb, "]}");
+
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t err = httpd_resp_send(req, sb.buf, sb.len);
+    sb_free(&sb);
+    return err;
 }
 
 // -------------------------------------------------------------------- /query
@@ -340,6 +409,7 @@ static bool vector_emit(void *ctx, const hub_api_point_t *pt)
 
 static esp_err_t h_query(httpd_req_t *req)
 {
+    add_cors(req);
     char qs[HUB_API_QBUFSZ];
     char q[HUB_API_QBUFSZ] = { 0 };
 
@@ -404,6 +474,7 @@ static bool history_emit(void *ctx, const hub_api_point_t *pt)
 
 static esp_err_t h_query_range(httpd_req_t *req)
 {
+    add_cors(req);
     char qs[HUB_API_QBUFSZ];
     char q[HUB_API_QBUFSZ] = { 0 };
     char st[24] = { 0 }, en[24] = { 0 }, step[24] = { 0 };
@@ -450,6 +521,7 @@ static esp_err_t register_all(httpd_handle_t server)
         { .uri = "/api/v1/query_range", .method = HTTP_GET, .handler = h_query_range },
         { .uri = "/api/v1/labels",      .method = HTTP_GET, .handler = h_labels },
         { .uri = "/api/v1/series",      .method = HTTP_GET, .handler = h_series },
+        { .uri = "/api/v1/points",      .method = HTTP_GET, .handler = h_points },
     };
     esp_err_t err = ESP_OK;
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
