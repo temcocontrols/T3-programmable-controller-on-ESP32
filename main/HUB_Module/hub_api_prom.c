@@ -41,6 +41,17 @@ void hub_api_set_point_getter(hub_api_point_get_t get)     { s_point_get = get; 
 void hub_api_set_history_reader(hub_api_history_iter_t rd) { s_history_rd = rd; }
 void hub_api_set_clock(hub_api_clock_t clk)                 { s_clock = clk; }
 
+// One point's history, for local consumers. No buffer, no copy: the provider
+// walks the trendlog and calls emit() for each record it finds.
+bool hub_api_history_read(const char *point_id, uint32_t t_from, uint32_t t_to,
+                          hub_api_point_iter_t emit, void *emit_ctx)
+{
+    if (s_history_rd == NULL || point_id == NULL || emit == NULL) {
+        return false;
+    }
+    return s_history_rd(NULL, point_id, t_from, t_to, emit, emit_ctx);
+}
+
 // Wall clock, Unix seconds. Falls back to uptime only for bench tests; a real
 // deployment registers get_current_time() so Grafana plots against real time.
 static uint32_t api_now(void)

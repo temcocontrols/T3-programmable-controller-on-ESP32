@@ -54,6 +54,14 @@ typedef bool (*hub_api_history_iter_t)(void *ctx, const char *point_id,
                                        hub_api_point_iter_t emit, void *emit_ctx);
 void hub_api_set_history_reader(hub_api_history_iter_t rd);
 
+// Read one point's history for a local consumer that is not an HTTP handler.
+// Currently the only caller is the JSON screen chart (ui_json_live.c), which
+// draws a trend line on the panel. It goes through the same reader that feeds
+// /api/v1/query_range, so the panel and Grafana cannot disagree about samples.
+// Returns false when no reader is registered or the point is unknown.
+bool hub_api_history_read(const char *point_id, uint32_t t_from, uint32_t t_to,
+                          hub_api_point_iter_t emit, void *emit_ctx);
+
 // Wall clock, Unix seconds. Prometheus timestamps must be wall clock, not uptime,
 // or Grafana draws every sample at 1970. The firmware already owns a clock
 // (get_current_time(), RTC + SNTP), so this hook keeps the API layer free of it.
