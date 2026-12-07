@@ -2,6 +2,7 @@
 #define __FLASH_H
 
 #include "esp_err.h"
+#include <stddef.h>
 
 
 extern uint8_t ChangeFlash;
@@ -208,4 +209,11 @@ esp_err_t load_snmp_config_from_flash(void);
 
 extern void Flash_Inital(void);
 extern void read_point_info(void);
+
+/* Trendlog ring read. read_trendlog_bytes() copies raw records into a buffer the
+   caller owns; the caller passes the room, so two readers never share one page.
+   read_trendlog() keeps the old shared buffer for the bacnet path. */
+esp_err_t read_trendlog_bytes(uint16_t page_total, uint8_t seg,
+                              void *dst, size_t dst_len);
+esp_err_t read_trendlog(uint16_t page_total, uint8_t seg);
 #endif
