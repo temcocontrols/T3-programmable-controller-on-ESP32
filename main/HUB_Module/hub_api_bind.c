@@ -15,6 +15,9 @@
 #include <string.h>
 #include <ctype.h>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "esp_log.h"
 
 #include "ud_str.h"
@@ -24,7 +27,14 @@
 
 static const char *TAG = "hub_bind";
 
-#define BIND_TREND_PAGES      16   // MAX_TREND_PAGE in flash.c
+// flash.c owns these; declared here with its signature (uint16_t page).
+extern esp_err_t read_trendlog(uint16_t page_total, uint8_t seg);
+extern esp_err_t read_trendlog_bytes(uint16_t page_total, uint8_t seg,
+                                     void *dst, size_t dst_len);
+extern uint16_t trendlog_pages_for_range(uint32_t t_from, uint32_t t_to,
+                                         uint16_t *out, uint16_t out_max);
+
+#define BIND_TREND_MAX_PAGES  1024   // 4 MB ring; the legacy window reports 16
 #define BIND_ELEMS_PER_SEG    25   // 400 bytes / 16-byte Str_mon_element
 #define BIND_ELEMS_LAST_SEG    6   // 96 bytes / 16
 #define BIND_SEGS_PER_PAGE    11   // 10 full segments plus the tail
@@ -252,6 +262,11 @@ static bool type_matches(kind_t kind, uint8_t t)
     }
 }
 
+/* The trendlog reader keeps one page in a shared buffer and the page list is
+ * reused between calls, so two consumers must not read at the same time. There
+ * are two today: the HTTP query_range handler and the panel chart. */
+static SemaphoreHandle_t s_hist_lock;
+
 static bool history_range(void *ctx, const char *point_id,
                           uint32_t t_from, uint32_t t_to,
                           hub_api_point_iter_t emit, void *emit_ctx)
@@ -266,10 +281,24 @@ static bool history_range(void *ctx, const char *point_id,
         return false;
     }
 
-    for (int page = 0; page < BIND_TREND_PAGES; page++) {
+    if (s_hist_lock == NULL) {
+        s_hist_lock = xSemaphoreCreateMutex();
+    }
+    if (s_hist_lock != NULL && xSemaphoreTake(s_hist_lock, pdMS_TO_TICKS(2000)) != pdTRUE) {
+        return false;   // another reader is busy for too long; report no data
+    }
+
+    /* Only the pages that can hold the window are read. The store is a ring, so
+     * this is what keeps a four megabyte trendlog as cheap to query as the old
+     * sixty-four kilobyte one: a one hour window is a handful of pages, not a
+     * walk of the whole ring. */
+    static uint16_t pages[BIND_TREND_MAX_PAGES];
+    uint16_t page_count = trendlog_pages_for_range(t_from, t_to, pages, BIND_TREND_MAX_PAGES);
+
+    for (uint16_t pi = 0; pi < page_count; pi++) {
         for (int seg = 0; seg < BIND_SEGS_PER_PAGE; seg++) {
             Str_mon_element seg_buf[BIND_ELEMS_PER_SEG];
-            if (read_trendlog_bytes((uint16_t)page, (uint8_t)seg,
+            if (read_trendlog_bytes(pages[pi], (uint8_t)seg,
                                     seg_buf, sizeof(seg_buf)) != ESP_OK) {
                 continue;
             }
@@ -302,11 +331,13 @@ static bool history_range(void *ctx, const char *point_id,
                 pt.valid    = true;
                 pt.ts       = t;
                 if (!emit(emit_ctx, &pt)) {
+                    if (s_hist_lock != NULL) xSemaphoreGive(s_hist_lock);
                     return false;
                 }
             }
         }
     }
+    if (s_hist_lock != NULL) xSemaphoreGive(s_hist_lock);
     return true;
 }
 
