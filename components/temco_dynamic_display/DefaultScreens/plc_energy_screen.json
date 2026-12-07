@@ -1,0 +1,253 @@
+{
+  "bg_color": "#000000",
+  "bitmaps": ["leftarrow"],
+  "fonts": [
+    ["lv_font_montserrat_18", 18],
+    ["lv_font_montserrat_20", 20],
+    ["lv_font_montserrat_30", 30]
+  ],
+  "widgets": {
+    "PlcEnergy": {
+      "type": "Widget",
+      "sub_type": "screen",
+      "text_type": "literal",
+      "width": 0,
+      "height": 0,
+      "x_pos": 0,
+      "y_pos": 0,
+      "obj_text": "",
+      "children": {
+        "PlcEnergyBar": {
+          "type": "Widget",
+          "sub_type": "panel",
+          "text_type": "literal",
+          "width": 480,
+          "height": 40,
+          "x_pos": 0,
+          "y_pos": 0,
+          "align": "top_mid",
+          "obj_text": "",
+          "scrollable": false,
+          "style": { "MAIN": { "DEFAULT": { "bg_color": "#0F1B2A", "border_side": "none" } } },
+          "children": {
+            "PlcEnergyBack": {
+              "type": "Widget",
+              "sub_type": "button",
+              "text_type": "literal",
+              "width": 32,
+              "height": 32,
+              "x_pos": 6,
+              "y_pos": 0,
+              "align": "left_mid",
+              "obj_text": "",
+              "style": { "MAIN": { "DEFAULT": { "bg_opa": 0, "border_side": "none" } } },
+              "events": {
+                "CLICKED": {
+                  "actions": [
+                    { "action": "screen_change", "anim": "MOVE_RIGHT", "delay": 100, "screen": "plc_home_screen", "speed": 500 }
+                  ]
+                }
+              },
+              "children": {
+                "PlcEnergyBackImg": {
+                  "type": "Widget",
+                  "sub_type": "image",
+                  "text_type": "symbol",
+                  "width": 24,
+                  "height": 24,
+                  "x_pos": 0,
+                  "y_pos": 0,
+                  "align": "center",
+                  "obj_text": "leftarrow"
+                }
+              }
+            },
+            "PlcEnergyTitle": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "width": 0,
+              "height": 0,
+              "x_pos": 0,
+              "y_pos": 0,
+              "align": "center",
+              "obj_text": "Energy",
+              "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_20", "text_color": "#E8EDF3" } } }
+            }
+          }
+        },
+        "PlcEnergyRows": {
+          "type": "Widget",
+          "sub_type": "panel",
+          "text_type": "literal",
+          "width": 460,
+          "height": 220,
+          "x_pos": 0,
+          "y_pos": 8,
+          "align": "center",
+          "obj_text": "",
+          "bg_opa": 0,
+          "scrollable": false,
+          "children": {
+            "PlcRowSolar": {
+              "type": "Widget",
+              "sub_type": "panel",
+              "text_type": "literal",
+              "width": 460,
+              "height": 46,
+              "x_pos": 0,
+              "y_pos": 0,
+              "align": "top_left",
+              "obj_text": "",
+              "scrollable": false,
+              "style": { "MAIN": { "DEFAULT": { "bg_color": "#101418", "border_side": "none" } } },
+              "children": {
+                "PlcRowSolarCap": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": 12,
+                  "y_pos": 0,
+                  "align": "left_mid",
+                  "obj_text": "Solar",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#8B98A7" } } }
+                },
+                "pt_AI5": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": -12,
+                  "y_pos": 0,
+                  "align": "right_mid",
+                  "obj_text": "--",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_20", "text_color": "#3ECF8E" } } }
+                }
+              }
+            },
+            "PlcRowBattery": {
+              "type": "Widget",
+              "sub_type": "panel",
+              "text_type": "literal",
+              "width": 460,
+              "height": 46,
+              "x_pos": 0,
+              "y_pos": 56,
+              "align": "top_left",
+              "obj_text": "",
+              "scrollable": false,
+              "style": { "MAIN": { "DEFAULT": { "bg_color": "#101418", "border_side": "none" } } },
+              "children": {
+                "PlcRowBatteryCap": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": 12,
+                  "y_pos": 0,
+                  "align": "left_mid",
+                  "obj_text": "Battery",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#8B98A7" } } }
+                },
+                "pt_AI6": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": -12,
+                  "y_pos": 0,
+                  "align": "right_mid",
+                  "obj_text": "--",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_20", "text_color": "#3ECF8E" } } }
+                }
+              }
+            },
+            "PlcRowEnv": {
+              "type": "Widget",
+              "sub_type": "panel",
+              "text_type": "literal",
+              "width": 460,
+              "height": 46,
+              "x_pos": 0,
+              "y_pos": 112,
+              "align": "top_left",
+              "obj_text": "",
+              "scrollable": false,
+              "style": { "MAIN": { "DEFAULT": { "bg_color": "#101418", "border_side": "none" } } },
+              "children": {
+                "PlcRowEnvCap": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": 12,
+                  "y_pos": 0,
+                  "align": "left_mid",
+                  "obj_text": "Environmental",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#8B98A7" } } }
+                },
+                "pt_AI7": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": -12,
+                  "y_pos": 0,
+                  "align": "right_mid",
+                  "obj_text": "--",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_20", "text_color": "#3ECF8E" } } }
+                }
+              }
+            },
+            "PlcRowWind": {
+              "type": "Widget",
+              "sub_type": "panel",
+              "text_type": "literal",
+              "width": 460,
+              "height": 46,
+              "x_pos": 0,
+              "y_pos": 168,
+              "align": "top_left",
+              "obj_text": "",
+              "scrollable": false,
+              "style": { "MAIN": { "DEFAULT": { "bg_color": "#101418", "border_side": "none" } } },
+              "children": {
+                "PlcRowWindCap": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": 12,
+                  "y_pos": 0,
+                  "align": "left_mid",
+                  "obj_text": "Wind",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#8B98A7" } } }
+                },
+                "pt_AI8": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": -12,
+                  "y_pos": 0,
+                  "align": "right_mid",
+                  "obj_text": "--",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_20", "text_color": "#3ECF8E" } } }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

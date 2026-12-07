@@ -1,0 +1,287 @@
+{
+  "bg_color": "#000000",
+  "bitmaps": [],
+  "fonts": [
+    ["lv_font_montserrat_18", 18],
+    ["lv_font_montserrat_20", 20],
+    ["lv_font_montserrat_30", 30]
+  ],
+  "widgets": {
+    "PlcHome": {
+      "type": "Widget",
+      "sub_type": "screen",
+      "text_type": "literal",
+      "width": 0,
+      "height": 0,
+      "x_pos": 0,
+      "y_pos": 0,
+      "obj_text": "",
+      "children": {
+        "PlcHomeBar": {
+          "type": "Widget",
+          "sub_type": "panel",
+          "text_type": "literal",
+          "width": 480,
+          "height": 40,
+          "x_pos": 0,
+          "y_pos": 0,
+          "align": "top_mid",
+          "obj_text": "",
+          "scrollable": false,
+          "style": { "MAIN": { "DEFAULT": { "bg_color": "#0F1B2A", "border_side": "none" } } },
+          "children": {
+            "PlcHomeTitle": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "width": 0,
+              "height": 0,
+              "x_pos": 0,
+              "y_pos": 0,
+              "align": "center",
+              "obj_text": "Site Dashboard",
+              "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_20", "text_color": "#E8EDF3" } } }
+            }
+          }
+        },
+        "PlcHomeTiles": {
+          "type": "Widget",
+          "sub_type": "panel",
+          "text_type": "literal",
+          "width": 460,
+          "height": 200,
+          "x_pos": 0,
+          "y_pos": 8,
+          "align": "center",
+          "obj_text": "",
+          "bg_opa": 0,
+          "scrollable": false,
+          "children": {
+            "PlcTileSolar": {
+              "type": "Widget",
+              "sub_type": "panel",
+              "text_type": "literal",
+              "width": 220,
+              "height": 92,
+              "x_pos": 0,
+              "y_pos": 0,
+              "align": "top_left",
+              "obj_text": "",
+              "scrollable": false,
+              "style": { "MAIN": { "DEFAULT": { "bg_color": "#101418", "border_side": "none" } } },
+              "children": {
+                "PlcCapSolar": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": 10,
+                  "y_pos": 8,
+                  "align": "top_left",
+                  "obj_text": "Solar kW",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#8B98A7" } } }
+                },
+                "pt_AI1": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": 10,
+                  "y_pos": 40,
+                  "align": "top_left",
+                  "obj_text": "--",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_30", "text_color": "#3ECF8E" } } }
+                }
+              }
+            },
+            "PlcTileBattery": {
+              "type": "Widget",
+              "sub_type": "panel",
+              "text_type": "literal",
+              "width": 220,
+              "height": 92,
+              "x_pos": 236,
+              "y_pos": 0,
+              "align": "top_left",
+              "obj_text": "",
+              "scrollable": false,
+              "style": { "MAIN": { "DEFAULT": { "bg_color": "#101418", "border_side": "none" } } },
+              "children": {
+                "PlcCapBattery": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": 10,
+                  "y_pos": 8,
+                  "align": "top_left",
+                  "obj_text": "Battery %",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#8B98A7" } } }
+                },
+                "pt_AI2": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": 10,
+                  "y_pos": 40,
+                  "align": "top_left",
+                  "obj_text": "--",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_30", "text_color": "#3ECF8E" } } }
+                }
+              }
+            },
+            "PlcTileLoad": {
+              "type": "Widget",
+              "sub_type": "panel",
+              "text_type": "literal",
+              "width": 220,
+              "height": 92,
+              "x_pos": 0,
+              "y_pos": 104,
+              "align": "top_left",
+              "obj_text": "",
+              "scrollable": false,
+              "style": { "MAIN": { "DEFAULT": { "bg_color": "#101418", "border_side": "none" } } },
+              "children": {
+                "PlcCapLoad": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": 10,
+                  "y_pos": 8,
+                  "align": "top_left",
+                  "obj_text": "Load kW",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#8B98A7" } } }
+                },
+                "pt_AI3": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": 10,
+                  "y_pos": 40,
+                  "align": "top_left",
+                  "obj_text": "--",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_30", "text_color": "#3ECF8E" } } }
+                }
+              }
+            },
+            "PlcTileGrid": {
+              "type": "Widget",
+              "sub_type": "panel",
+              "text_type": "literal",
+              "width": 220,
+              "height": 92,
+              "x_pos": 236,
+              "y_pos": 104,
+              "align": "top_left",
+              "obj_text": "",
+              "scrollable": false,
+              "style": { "MAIN": { "DEFAULT": { "bg_color": "#101418", "border_side": "none" } } },
+              "children": {
+                "PlcCapGrid": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": 10,
+                  "y_pos": 8,
+                  "align": "top_left",
+                  "obj_text": "Grid kW",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#8B98A7" } } }
+                },
+                "pt_AI4": {
+                  "type": "Widget",
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "width": 0,
+                  "height": 0,
+                  "x_pos": 10,
+                  "y_pos": 40,
+                  "align": "top_left",
+                  "obj_text": "--",
+                  "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_30", "text_color": "#3ECF8E" } } }
+                }
+              }
+            }
+          }
+        },
+        "PlcHomeEnergyBtn": {
+          "type": "Widget",
+          "sub_type": "button",
+          "text_type": "literal",
+          "width": 180,
+          "height": 40,
+          "x_pos": 10,
+          "y_pos": -10,
+          "align": "bottom_left",
+          "obj_text": "",
+          "style": { "MAIN": { "DEFAULT": { "bg_color": "#1B4F72", "radius": 6, "border_side": "none" } } },
+          "events": {
+            "CLICKED": {
+              "actions": [
+                { "action": "screen_change", "anim": "MOVE_LEFT", "delay": 100, "screen": "plc_energy_screen", "speed": 500 }
+              ]
+            }
+          },
+          "children": {
+            "PlcHomeEnergyLbl": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "width": 0,
+              "height": 0,
+              "x_pos": 0,
+              "y_pos": 0,
+              "align": "center",
+              "obj_text": "Energy",
+              "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#E8EDF3" } } }
+            }
+          }
+        },
+        "PlcHomeMenuBtn": {
+          "type": "Widget",
+          "sub_type": "button",
+          "text_type": "literal",
+          "width": 180,
+          "height": 40,
+          "x_pos": -10,
+          "y_pos": -10,
+          "align": "bottom_right",
+          "obj_text": "",
+          "style": { "MAIN": { "DEFAULT": { "bg_color": "#263238", "radius": 6, "border_side": "none" } } },
+          "events": {
+            "CLICKED": {
+              "actions": [
+                { "action": "screen_change", "anim": "MOVE_RIGHT", "delay": 100, "screen": "main_menu", "speed": 500 }
+              ]
+            }
+          },
+          "children": {
+            "PlcHomeMenuLbl": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "width": 0,
+              "height": 0,
+              "x_pos": 0,
+              "y_pos": 0,
+              "align": "center",
+              "obj_text": "Menu",
+              "style": { "MAIN": { "DEFAULT": { "text_font": "lv_font_montserrat_18", "text_color": "#E8EDF3" } } }
+            }
+          }
+        }
+      }
+    }
+  }
+}

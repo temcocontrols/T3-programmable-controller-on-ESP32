@@ -181,6 +181,8 @@ static const screen_slot_t k_screen_slots[] = {
     {"ir_blaster_screen", "IrBlaster"},
     {"ir_slot_detail_screen", "IrSlotDetail"},
     {"hub_status_screen", "HubStatus"},
+    {"plc_home_screen", "PlcHome"},
+    {"plc_energy_screen", "PlcEnergy"},
 };
 
 static const size_t k_screen_slot_count = sizeof(k_screen_slots) / sizeof(k_screen_slots[0]);
