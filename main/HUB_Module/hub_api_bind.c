@@ -320,6 +320,14 @@ bool hub_api_bind_walk(hub_api_point_iter_t emit, void *ctx)
     return walk_points(ctx, emit);
 }
 
+// One point by id for local consumers that are not HTTP handlers. The deployed
+// JSON screens use this for labels named pt_<id>, so a screen shows exactly the
+// value Modbus and BACnet serve, from the same tables, with no second copy.
+bool hub_api_bind_get_point(const char *point_id, hub_api_point_t *out)
+{
+    return get_point(point_id, out);
+}
+
 esp_err_t hub_api_bind(void)
 {
     hub_api_set_point_source(walk_points);
