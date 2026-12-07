@@ -17,6 +17,7 @@
 #include "fw_rev.h"
 #include "wifi_web_server.h"
 #include "dynamic_display_api.h"
+#include "HUB_Module/hub_api.h"
 
 static const char *TAG = "WIFI_WEB";
 static httpd_handle_t server = NULL;
@@ -312,10 +313,17 @@ esp_err_t wifi_web_server_start(void)
         dynamic_display_api_stop();
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 8;
+    // Room for this file's three handlers plus the read-only API's five
+    // (/metrics, /api/v1/query, query_range, labels, series) and the small
+    // additions that come after them. Eight was exactly the old three plus five,
+    // with no space left for anything.
+    config.max_uri_handlers = 16;
     config.max_open_sockets = 4;
     config.lru_purge_enable = true;
     config.backlog_conn = 2;
+    // The API builds its JSON on the httpd task and serves PSRAM-sized bodies, so
+    // it needs more than the 4 KB default stack.
+    config.stack_size = 8192;
 
     ESP_LOGE(TAG, "Starting HTTP Web Server on port %d", config.server_port);
     if (httpd_start(&server, &config) == ESP_OK) {
@@ -350,6 +358,15 @@ esp_err_t wifi_web_server_start(void)
             .user_ctx  = NULL
         };
         httpd_register_uri_handler(server, &status_uri);
+
+        // The read-only API registers on this handle rather than starting its own
+        // server. One owner of port 80, so the config page, /metrics and
+        // /api/v1/* all answer on the same origin. Registration is idempotent, so
+        // a reconnect that restarts this server simply re-registers.
+        esp_err_t api_err = hub_api_attach(server);
+        if (api_err != ESP_OK) {
+            ESP_LOGE(TAG, "hub api attach failed: %s", esp_err_to_name(api_err));
+        }
 
         return ESP_OK;
     }

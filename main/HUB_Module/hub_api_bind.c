@@ -328,6 +328,13 @@ esp_err_t hub_api_bind(void)
     hub_api_set_clock((hub_api_clock_t)get_current_time);
 
     esp_err_t err = hub_api_start();
+    if (err == ESP_ERR_INVALID_STATE) {
+        // Expected: the API owns no server, so it stays deferred until
+        // wifi_web_server.c attaches it on port 80. Registration is done now so
+        // the first request after the web server comes up is already answered.
+        ESP_LOGI(TAG, "hub api bound to point tables and trendlog, waiting for the web server");
+        return ESP_OK;
+    }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "hub api failed to start: %s", esp_err_to_name(err));
         return err;
