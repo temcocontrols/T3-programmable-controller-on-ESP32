@@ -268,6 +268,21 @@ static esp_err_t save_post_handler(httpd_req_t *req)
 // GET /status - who is this board? For a technician with a browser and no T3000.
 // The revision and the build string come from fw_rev.c, the same source the
 // registers and the first line of the boot log use.
+// Site dashboard. Served from the image itself, not from a file system, so it
+// cannot be lost or half-written, and it costs one read-only page rather than a
+// second copy of the point model. The page calls /status and /api/v1/* on the
+// same origin, so there is no CORS setup and no separate web server.
+extern const char _binary_site_html_start[];
+extern const char _binary_site_html_end[];
+
+static esp_err_t hub_page_get_handler(httpd_req_t *req)
+{
+    size_t len = (size_t)(_binary_site_html_end - _binary_site_html_start);
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, _binary_site_html_start, len);
+}
+
 static esp_err_t status_get_handler(httpd_req_t *req)
 {
     char buf[256];
@@ -291,7 +306,7 @@ static esp_err_t status_get_handler(httpd_req_t *req)
 
     snprintf(buf, sizeof(buf),
              "{\"ip\":\"%s\",\"id\":%u,\"product\":%u,\"hw\":%u,\"mini_type\":%u,"
-             "\"ver\":\"%s\",\"app\":\"%s\"}",
+             "\"ver\":\"%s\",\"app\":\"%s\",\"ui\":\"/hub\"}",
              ip,
              (unsigned)Modbus.address,
              (unsigned)Modbus.product_model,
@@ -358,6 +373,14 @@ esp_err_t wifi_web_server_start(void)
             .user_ctx  = NULL
         };
         httpd_register_uri_handler(server, &status_uri);
+
+        httpd_uri_t hub_page_uri = {
+            .uri       = "/hub",
+            .method    = HTTP_GET,
+            .handler   = hub_page_get_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &hub_page_uri);
 
         // The read-only API registers on this handle rather than starting its own
         // server. One owner of port 80, so the config page, /metrics and

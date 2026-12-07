@@ -131,6 +131,7 @@ idf_component_register(		SRCS
 						${IR_BLASTER_REQUIRES}
 			PRIV_REQUIRES espressif__esp_modem
 			EMBED_TXTFILES "HUB_Module/api_cert.pem" "HUB_Module/api_key.pem"
+							"webui/site.html"
 							)
 
 # Auto-include all .c files from TemcoScreen subdirectory
