@@ -9,6 +9,7 @@
 #include "hub_lte_pppos.h"
 #include "hub_network_manager.h"
 #include "hub_api_bind.h"
+#include "hub_snmp_trap.h"
 
 static const char *TAG = "hub_module";
 
@@ -39,6 +40,14 @@ esp_err_t hub_module_init(void)
     esp_err_t api = hub_api_bind();
     if (api != ESP_OK) {
         ESP_LOGW(TAG, "hub_api_bind failed: %s", esp_err_to_name(api));
+    }
+
+    // The CM5 heard traps from field devices and the hub never did, so an alarm
+    // raised between two polls was lost at the swap. Socket opens here; a decode
+    // failure only costs that datagram, never the boot.
+    esp_err_t trap = hub_snmp_trap_start();
+    if (trap != ESP_OK) {
+        ESP_LOGW(TAG, "hub_snmp_trap_start failed: %s", esp_err_to_name(trap));
     }
 
     return first_error;
