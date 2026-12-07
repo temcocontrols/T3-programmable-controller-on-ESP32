@@ -2258,24 +2258,171 @@ void read_point_info(void)
 
 #if 1//TRENDLOG
 
-// SPI_FLASH_SEC_SIZE = 4k
-#define 	MAX_TREND_PAGE 16	// max page is 16, 16 * 4k = 64k
+/* The trendlog is a ring of 4 KB pages, one stored record block per page.
+ *
+ * Where it lives is decided at runtime, not compiled in. When the partition
+ * table carries a data partition labelled "trendlog" (the shipping table has
+ * one of 4 MB), the whole ring uses it: 1024 pages, 262144 records. A unit
+ * still carrying the old 9.5 MB table has no such partition, so it falls back
+ * to the 64 KB window that has always lived inside "storage" at 0x10000, and
+ * boots exactly as before. One image, both layouts.
+ *
+ * Depth needs no new setting: the record interval stays whatever T3000 already
+ * writes, and the store simply stops overwriting so soon.
+ *
+ * A page index of first-record times is rebuilt from page heads after boot and
+ * kept current as pages are written, so a query for a time window reads only
+ * the pages that can hold it instead of walking the whole ring.
+ */
+
+#define TRENDLOG_PAGE_SIZE      SPI_FLASH_SEC_SIZE   /* 4096 */
+#define TRENDLOG_LEGACY_ADDR    0x10000              /* inside "storage" */
+#define TRENDLOG_LEGACY_PAGES   16                   /* 64 KB window */
+#define TRENDLOG_MAX_PAGES      1024                 /* 4 MB ring */
+
 uint16_t current_page;  //
 uint16_t total_page;
 extern uint8_t flag_flash_covered;
+
+static const esp_partition_t *s_tlog_part;
+static uint32_t s_tlog_base;      /* offset inside the partition of page 0 */
+static uint16_t s_tlog_pages;     /* pages in use */
+static bool     s_tlog_ready;
+static bool     s_tlog_indexed;
+
+/* First stored record time of each page, 0 when the page holds nothing yet. */
+static uint32_t s_tlog_time[TRENDLOG_MAX_PAGES];
+
+static uint32_t trendlog_be_time(U32_T stored)
+{
+    return ((stored & 0x000000FFu) << 24) |
+           ((stored & 0x0000FF00u) << 8)  |
+           ((stored & 0x00FF0000u) >> 8)  |
+           ((stored & 0xFF000000u) >> 24);
+}
+
+static void trendlog_resolve(void)
+{
+    if (s_tlog_ready) return;
+
+    const esp_partition_t *own =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "trendlog");
+
+    if (own != NULL && own->size >= (uint32_t)TRENDLOG_PAGE_SIZE * 2) {
+        s_tlog_part = own;
+        s_tlog_base = 0;
+        s_tlog_pages = (uint16_t)(own->size / TRENDLOG_PAGE_SIZE);
+    } else {
+        s_tlog_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
+                                               ESP_PARTITION_SUBTYPE_ANY, "storage");
+        s_tlog_base = TRENDLOG_LEGACY_ADDR;
+        s_tlog_pages = TRENDLOG_LEGACY_PAGES;
+    }
+    if (s_tlog_pages > TRENDLOG_MAX_PAGES) s_tlog_pages = TRENDLOG_MAX_PAGES;
+    s_tlog_ready = true;
+
+    ESP_LOGI("trendlog", "%u pages of %u B, %s layout", s_tlog_pages,
+             (unsigned)TRENDLOG_PAGE_SIZE, (s_tlog_base == 0) ? "own partition" : "legacy storage window");
+}
+
+uint16_t trendlog_page_count(void)
+{
+    trendlog_resolve();
+    return s_tlog_pages;
+}
+
+/* Read the head record of every page once, so a range query can skip pages
+ * without records in the window. 1024 partition reads of 16 bytes. */
+static void trendlog_index_build(void)
+{
+    trendlog_resolve();
+    if (s_tlog_indexed) return;
+
+    for (uint16_t i = 0; i < s_tlog_pages; i++) {
+        Str_mon_element head;
+        s_tlog_time[i] = 0;
+        if (esp_partition_read(s_tlog_part,
+                               s_tlog_base + (uint32_t)i * TRENDLOG_PAGE_SIZE,
+                               &head, sizeof(head)) != ESP_OK) {
+            continue;
+        }
+        if (head.mark == 0x0a0d) {
+            s_tlog_time[i] = trendlog_be_time(head.time);
+        }
+    }
+    s_tlog_indexed = true;
+}
+
+/* Pages that can hold records in [t_from, t_to], in chronological order.
+ * Writes advance page 0, 1, 2 ... and wrap, so page times form a rotated
+ * ascending sequence; sorting the live pages by their head time puts them back
+ * in time order. A page is included when its head time is at or before t_to and
+ * the next page's head time is after t_from, so the page that straddles the
+ * start of the window is not lost. t_from or t_to may be 0, meaning unbounded.
+ * Returns the number of page numbers written to out. */
+uint16_t trendlog_pages_for_range(uint32_t t_from, uint32_t t_to,
+                                  uint16_t *out, uint16_t out_max)
+{
+    trendlog_index_build();
+
+    if (out == NULL || out_max == 0) return 0;
+
+    uint16_t order[TRENDLOG_MAX_PAGES];
+    uint16_t n = 0;
+    for (uint16_t i = 0; i < s_tlog_pages; i++) {
+        if (s_tlog_time[i] == 0) continue;      /* page never written */
+        /* insertion sort: the ring is already ordered apart from the wrap, so
+         * this is a merge of two ascending runs in practice */
+        uint32_t t = s_tlog_time[i];
+        int j = (int)n - 1;
+        while (j >= 0 && s_tlog_time[order[j]] > t) {
+            order[j + 1] = order[j];
+            j--;
+        }
+        order[j + 1] = i;
+        n++;
+    }
+    if (n == 0) return 0;
+
+    uint16_t first = 0;
+    uint16_t count = n;
+    if (t_from != 0) {
+        /* the page whose time is the last one at or before t_from may still
+         * hold records inside the window */
+        uint16_t k = 0;
+        while (k < n && s_tlog_time[order[k]] <= t_from) k++;
+        first = (k > 0) ? (uint16_t)(k - 1) : 0;
+    }
+    if (t_to != 0) {
+        uint16_t k = first;
+        while (k < n && s_tlog_time[order[k]] <= t_to) k++;
+        count = (uint16_t)(k - first);
+    } else {
+        count = (uint16_t)(n - first);
+    }
+    if (count > out_max) count = out_max;
+
+    for (uint16_t i = 0; i < count; i++) {
+        out[i] = order[first + i];
+    }
+    return count;
+}
+
 esp_err_t save_trendlog(void)
 {
-	STR_flag_flash ptr_flash;
 	uint8_t err=0xff;
-	uint16_t loop;
+	trendlog_resolve();
 	//  step 1: Ѱ���û�flash id
-	const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_ANY, "storage");
+	const esp_partition_t *partition = s_tlog_part;
 
 	assert(partition != NULL);
 
+	const uint32_t page = (uint32_t)(current_page % s_tlog_pages);
+	const uint32_t addr = s_tlog_base + page * TRENDLOG_PAGE_SIZE;
+
 //	sprintf(debug_array,"save_trendlog current_page = %d \r",current_page);
 //	debug_info(debug_array);
-	err = esp_partition_erase_range(partition, TRENDLOG_ADDR + (current_page % MAX_TREND_PAGE) * SPI_FLASH_SEC_SIZE, SPI_FLASH_SEC_SIZE);
+	err = esp_partition_erase_range(partition, addr, TRENDLOG_PAGE_SIZE);
 	if(err != 0)
 	{//debug_info("erase error");
 	 return err;//ESP_LOGI(TAG, "user  flash erase range ----%d",err);
@@ -2283,7 +2430,7 @@ esp_err_t save_trendlog(void)
 	//else
 		//debug_info("erase ok");
 
-	err = esp_partition_write(partition, TRENDLOG_ADDR + (current_page % MAX_TREND_PAGE) * SPI_FLASH_SEC_SIZE,write_mon_point_buf_to_flash,SPI_FLASH_SEC_SIZE);
+	err = esp_partition_write(partition, addr, write_mon_point_buf_to_flash, TRENDLOG_PAGE_SIZE);
 
    if(err != 0)
    {//debug_info("flash write error");
@@ -2293,6 +2440,11 @@ esp_err_t save_trendlog(void)
 	  // debug_info("flash write ok");
    // save current_page
 
+   /* keep the page index current: the page now starts with the record that was
+    * just written, so the next range query needs no rebuild */
+   if (s_tlog_indexed && page < TRENDLOG_MAX_PAGES) {
+	   s_tlog_time[page] = trendlog_be_time(write_mon_point_buf_to_flash[0].time);
+   }
 
    current_page++;
    /*if(current_page >= MAX_TREND_PAGE)
@@ -2309,28 +2461,28 @@ esp_err_t save_trendlog(void)
 
 esp_err_t read_trendlog(uint16_t page_total,uint8_t seg)
 {
+	trendlog_resolve();
 	// Find the partition map in the partition table
-	const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
+	const esp_partition_t *partition = s_tlog_part;
 //	sprintf(debug_array,"read_trendlog page = %d, seg = %d\r",page,seg);
 //	debug_info(debug_array);
 	assert(partition != NULL);
 	//STR_flag_flash ptr_flash;
 	//U16_T base_addr;
-	U8_T loop,i;
 	uint8_t  err = 0xff;
 
 	// 400(read packet length)
 	// bacnet trasfer length is defined 400 by us
 	// total 11 packets, 400 * 10 + 96 = 4096
-	uint8_t page;
-	page = page_total % MAX_TREND_PAGE;
+	uint32_t page;
+	page = (uint32_t)(page_total % s_tlog_pages);
 
 	Test[20]++;
 	Test[21] = page;
 	if(seg < 10)
-		err = esp_partition_read(partition, TRENDLOG_ADDR + page * SPI_FLASH_SEC_SIZE + seg * 400, &read_mon_point_buf_from_flash, 400);
+		err = esp_partition_read(partition, s_tlog_base + page * TRENDLOG_PAGE_SIZE + seg * 400, &read_mon_point_buf_from_flash, 400);
 	else if(seg == 10)
-		err = esp_partition_read(partition, TRENDLOG_ADDR + page * SPI_FLASH_SEC_SIZE + seg * 400, &read_mon_point_buf_from_flash, 96);
+		err = esp_partition_read(partition, s_tlog_base + page * TRENDLOG_PAGE_SIZE + seg * 400, &read_mon_point_buf_from_flash, 96);
 	else
 		err = 1;
 

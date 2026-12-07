@@ -208,4 +208,14 @@ esp_err_t load_snmp_config_from_flash(void);
 
 extern void Flash_Inital(void);
 extern void read_point_info(void);
+
+/* Trendlog geometry, resolved at runtime from the partition table:
+ * the "trendlog" partition when present (1024 pages), otherwise the legacy
+ * 64 KB window inside "storage" (16 pages). */
+extern uint16_t trendlog_page_count(void);
+
+/* Page numbers that can hold records in [t_from, t_to], in time order.
+ * 0 for either bound means unbounded. Returns the count written to out. */
+extern uint16_t trendlog_pages_for_range(uint32_t t_from, uint32_t t_to,
+                                         uint16_t *out, uint16_t out_max);
 #endif
