@@ -29,6 +29,8 @@ Unit tests:
 ```bash
 cd Unit_Test
 make run_tests -j$(nproc) EXTRA_CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1" EXTRA_LDFLAGS="-fsanitize=address,undefined"
+ASAN_OPTIONS="halt_on_error=1:print_stats=1:detect_stack_use_after_return=1:detect_odr_violation=0" \
+UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" ./run_tests
 ```
 
 Read the Actions log for a Build Firmware failure. This setup environment does not contain ESP-IDF. Fix the source the log names, and let the existing Build Firmware workflow verify it.

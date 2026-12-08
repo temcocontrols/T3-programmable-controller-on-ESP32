@@ -41,6 +41,7 @@ jobs:
       - name: Ask Copilot to review this pull request
         env:
           COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+          GH_TOKEN: ${{ secrets.COPILOT_TOKEN }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
@@ -49,6 +50,10 @@ jobs:
             echo "::warning::COPILOT_TOKEN is not set, so Copilot was not asked to review this pull request."
             exit 0
           fi
+          gh api --paginate --slurp \
+            "repos/${REPO}/pulls/${PR}/reviews?per_page=100" \
+            | jq '[.[][] | select(.submitted_at != null) | .id]' \
+            > "${RUNNER_TEMP}/copilot-submitted-review-ids.json"
           code=$(curl -sS -o /tmp/review-response.json -w "%{http_code}" \
             -X POST \
             -H "Authorization: Bearer ${COPILOT_TOKEN}" \
@@ -63,7 +68,7 @@ jobs:
             201|409) ;;
             *) exit 1 ;;
           esac
-          date -u -d '2 minutes ago' +%Y-%m-%dT%H:%M:%SZ > "${RUNNER_TEMP}/copilot-review-since.txt"
+          printf '%s' "${code}" > "${RUNNER_TEMP}/copilot-review-response-code.txt"
 
       - name: Wait until the Copilot review is submitted
         id: review
@@ -78,7 +83,7 @@ jobs:
           if [ -z "${COPILOT_TOKEN}" ]; then
             exit 0
           fi
-          since=$(cat "${RUNNER_TEMP}/copilot-review-since.txt")
+          code=$(cat "${RUNNER_TEMP}/copilot-review-response-code.txt")
           deadline=$((SECONDS + 25 * 60))
           state=""
           review_id=""
@@ -89,12 +94,13 @@ jobs:
               -H "X-GitHub-Api-Version: 2026-03-10" \
               "repos/${REPO}/pulls/${PR}/reviews?per_page=100" \
               > /tmp/reviews.json
-            review=$(jq -r --arg sha "${SHA}" --arg since "${since}" '
+            review=$(jq -r --arg sha "${SHA}" \
+              --slurpfile submitted "${RUNNER_TEMP}/copilot-submitted-review-ids.json" '
               [ .[] | .[]
                 | select(.user.login == "copilot-pull-request-reviewer[bot]" and .user.id == 175728472)
                 | select(.commit_id == $sha)
                 | select(.state == "COMMENTED" or .state == "APPROVED" or .state == "CHANGES_REQUESTED")
-                | select((.submitted_at // "") >= $since)
+                | select(.id as $id | $submitted[0] | index($id) | not)
               ] | sort_by(.submitted_at) | last
               | if . == null then "" else "\(.id) \(.state)" end
           ' /tmp/reviews.json)
@@ -104,6 +110,20 @@ jobs:
             echo "Copilot review for ${SHA}: ${state:-waiting}"
             if [ -n "${state}" ]; then
               break
+            fi
+            if [ "${code}" = "409" ]; then
+              code=$(curl -sS -o /tmp/review-response.json -w "%{http_code}" \
+                -X POST \
+                --oauth2-bearer "${COPILOT_TOKEN}" \
+                -H "Accept: application/vnd.github+json" \
+                -H "X-GitHub-Api-Version: 2026-03-10" \
+                "https://api.github.com/repos/${REPO}/pulls/${PR}/copilot-code-review" \
+                -d '{}')
+              echo "Copilot review retry response ${code}"
+              case "${code}" in
+                201|409) ;;
+                *) cat /tmp/review-response.json; exit 1 ;;
+              esac
             fi
             sleep 20
           done
@@ -230,6 +250,7 @@ jobs:
   fix:
     name: Copilot fix CI
     permissions:
+      actions: read
       checks: read
       contents: read
     if: github.event.pull_request.head.repo.full_name == github.repository
@@ -244,6 +265,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -eu
@@ -251,16 +273,31 @@ jobs:
           result=waiting
           failed=""
           while [ "${SECONDS}" -lt "${deadline}" ]; do
-            json=$(curl -sS \
+            suites=$(gh api --paginate --slurp \
               -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/vnd.github+json" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/repos/${REPO}/commits/${SHA}/check-runs?per_page=100")
+              "https://api.github.com/repos/${REPO}/actions/runs?event=pull_request&head_sha=${SHA}&per_page=100" \
+              | jq -r --argjson pr "${PR}" '
+                [ .[] | .workflow_runs[]
+                  | select(any(.pull_requests[]; .number == $pr))
+                  | select(.path == ".github/workflows/lint.yml"
+                    or .path == ".github/workflows/build.yml"
+                    or .path == ".github/workflows/unit_tests.yml")
+                ] | group_by(.path)[] | max_by(.id) | .check_suite_id')
+            json=$(
+              for suite in ${suites}; do
+                gh api --paginate --slurp \
+                  "repos/${REPO}/check-suites/${suite}/check-runs?filter=all&per_page=100" \
+                  || exit 1
+              done
+            )
+            json=$(printf '%s' "${json}" | jq -s '[.[][] | .check_runs[]]')
             check_result=$(printf '%s' "${json}" | jq -r '
             ["lint", "build", "All Tests Passed"] as $need
-            | [ .check_runs
+            | [ .
                 | group_by(.name)[]
-                | max_by(.started_at)
+                | max_by(.id)
                 | select(.name as $n | $need | index($n)) ]
             | if length < 3 then
                 "waiting"
