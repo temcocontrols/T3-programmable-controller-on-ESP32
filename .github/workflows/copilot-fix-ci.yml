@@ -4,7 +4,7 @@
 # until that review is submitted.
 # Copilot fix CI waits until lint, the unit tests, and the firmware build
 # finish. A shared dispatch starts one cloud agent if the review left comments
-# or one of the checks failed.
+# or one of the checks failed, then stays running until that agent commits.
 #
 # COPILOT_TOKEN must be a fine-grained personal access token for a user with
 # Copilot Business or Copilot Enterprise. Repository permissions: Agent tasks
@@ -19,13 +19,12 @@ on:
   pull_request:
     types: [opened, reopened, synchronize]
 
-concurrency:
-  group: copilot-${{ github.repository }}-${{ github.event.pull_request.head.ref }}
-  cancel-in-progress: true
-
 jobs:
   review:
     name: Copilot review
+    concurrency:
+      group: copilot-review-${{ github.event.pull_request.head.ref }}
+      cancel-in-progress: true
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -155,6 +154,9 @@ jobs:
 
   dispatch:
     name: Dispatch Copilot fixes
+    concurrency:
+      group: copilot-dispatch-${{ github.event.pull_request.head.ref }}
+      cancel-in-progress: false
     needs: [review, fix]
     if: "!cancelled() && github.event.pull_request.head.repo.full_name == github.repository && (needs.review.outputs.has_comments == 'true' || needs.fix.outputs.result == 'failed')"
     runs-on: ubuntu-latest
@@ -243,12 +245,63 @@ jobs:
           cat /tmp/task-response.json
           echo
           case "${code}" in
-            200|201|202) exit 0 ;;
+            200|201|202) ;;
             *) exit 1 ;;
           esac
+          task_id=$(jq -r '.id // empty' /tmp/task-response.json)
+          if [ -z "${task_id}" ]; then
+            echo "::error::Copilot did not return a task id."
+            exit 1
+          fi
+          echo "Waiting for Copilot task ${task_id} to commit."
+          while [ "${SECONDS}" -lt "${deadline}" ]; do
+            pr_json=$(gh api "repos/${REPO}/pulls/${PR}")
+            current=$(printf '%s' "${pr_json}" | jq -r '.head.sha')
+            pr_state=$(printf '%s' "${pr_json}" | jq -r '.state')
+            if [ "${current}" != "${SHA}" ]; then
+              echo "Copilot committed ${current}. This job can finish."
+              exit 0
+            fi
+            if [ "${pr_state}" != "open" ]; then
+              echo "::error::Pull request is ${pr_state} before Copilot committed."
+              exit 1
+            fi
+            task_state=$(gh api \
+              -H "Authorization: Bearer ${COPILOT_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2026-03-10" \
+              "agents/repos/${REPO}/tasks/${task_id}" --jq '.state')
+            echo "Copilot task ${task_id}: ${task_state}"
+            case "${task_state}" in
+              queued|in_progress|waiting_for_user|idle)
+                sleep 30
+                ;;
+              completed)
+                current=$(gh api "repos/${REPO}/pulls/${PR}" --jq '.head.sha')
+                if [ "${current}" != "${SHA}" ]; then
+                  echo "Copilot committed ${current}. This job can finish."
+                else
+                  echo "Copilot finished without a new commit."
+                fi
+                exit 0
+                ;;
+              failed|timed_out|cancelled)
+                echo "::error::Copilot task ${task_id} ended ${task_state} before a commit."
+                exit 1
+                ;;
+              *)
+                sleep 30
+                ;;
+            esac
+          done
+          echo "::error::Copilot did not commit before the wait ended."
+          exit 1
 
   fix:
     name: Copilot fix CI
+    concurrency:
+      group: copilot-fix-${{ github.event.pull_request.head.ref }}
+      cancel-in-progress: true
     permissions:
       actions: read
       checks: read

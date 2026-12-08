@@ -101,9 +101,16 @@ void tearDown(void) {
     // Shared teardown code (if any)
 }
 
+static void test_copilot_validation_unit(void)
+{
+	TEST_ASSERT_EQUAL_INT(1, 0);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+
+    RUN_TEST(test_copilot_validation_unit);
 
     // 1. IO Control Tests
     RUN_TEST(test_conver_by_unit_5v_new_tiny);
