@@ -2,6 +2,8 @@
 
 When Lint, Firmware Unit Tests, or Build Firmware fails on a pull request, fix the failure in the source. A review comment is fine. The change that matters is the one that makes the failing check pass.
 
+When a Copilot code review leaves comments on a pull request, fix those comments in the source and push the change to the existing pull request branch. Do not open a new pull request.
+
 Do not make a check pass by deleting it, skipping it, or adding a new cppcheck suppression. Change a workflow only when the workflow itself is wrong.
 
 ## Checks
