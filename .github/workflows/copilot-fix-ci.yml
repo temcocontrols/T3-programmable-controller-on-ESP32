@@ -190,12 +190,21 @@ jobs:
           printf '%s' "${REVIEW_COMMENTS}" | base64 -d > "${RUNNER_TEMP}/copilot-review-comments.txt"
           printf '%s' "${REVIEW_BODY}" | base64 -d > "${RUNNER_TEMP}/copilot-review-body.txt"
           deadline=$((SECONDS + 110 * 60))
-          while :; do
-            current=$(gh api "repos/${REPO}/pulls/${PR}" --jq '.head.sha')
+          ensure_current_pr() {
+            pr_json=$(gh api "repos/${REPO}/pulls/${PR}")
+            current=$(printf '%s' "${pr_json}" | jq -r '.head.sha')
+            pr_state=$(printf '%s' "${pr_json}" | jq -r '.state')
+            if [ "${pr_state}" != "open" ]; then
+              echo "Pull request is ${pr_state}. No agent was started."
+              exit 0
+            fi
             if [ "${current}" != "${SHA}" ]; then
               echo "Pull request head has changed. No agent was started."
               exit 0
             fi
+          }
+          while :; do
+            ensure_current_pr
             tasks=$(gh api --paginate --slurp \
             -H "Authorization: Bearer ${COPILOT_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
@@ -218,11 +227,7 @@ jobs:
             echo "Waiting for ${active} active Copilot task(s) for this pull request."
             sleep 30
           done
-          current=$(gh api "repos/${REPO}/pulls/${PR}" --jq '.head.sha')
-          if [ "${current}" != "${SHA}" ]; then
-            echo "Pull request head has changed. No agent was started."
-            exit 0
-          fi
+          ensure_current_pr
           jq -n \
             --rawfile body "${RUNNER_TEMP}/copilot-review-body.txt" \
             --rawfile comments "${RUNNER_TEMP}/copilot-review-comments.txt" \
@@ -352,13 +357,12 @@ jobs:
             | [ .
                 | group_by(.name)[]
                 | max_by(.id)
-                | select(.name as $n | $need | index($n)) ]
-            | if length < 3 then
-                "waiting"
-              elif any(.status != "completed") then
-                "waiting"
-              elif any(.conclusion != "success") then
-                "failed " + ([ .[] | select(.conclusion != "success") | .name ] | join(", "))
+                | select(.name as $n | $need | index($n)) ] as $checks
+            | [ $checks[] | select(.status == "completed" and .conclusion != "success") | .name ] | join(", ") as $failed
+            | if ($checks | length) < 3 or any($checks[]; .status != "completed") then
+                "waiting " + $failed
+              elif $failed != "" then
+                "failed " + $failed
               else
                 "passed"
               end
@@ -373,8 +377,12 @@ jobs:
             sleep 30
           done
           if [ "${result}" = "waiting" ]; then
-            echo "::warning::Lint, unit tests, and the firmware build did not all finish within 45 minutes."
-            exit 0
+            if [ -n "${failed}" ]; then
+              echo "result=failed" >> "${GITHUB_OUTPUT}"
+              echo "failed=${failed}" >> "${GITHUB_OUTPUT}"
+            fi
+            echo "::error::Lint, unit tests, and the firmware build did not all finish within 45 minutes."
+            exit 1
           fi
           if [ "${result}" = "passed" ]; then
             echo "Lint, unit tests, and the firmware build passed."
