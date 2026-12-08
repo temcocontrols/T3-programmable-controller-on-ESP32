@@ -119,6 +119,7 @@
           "align": "bottom_mid",
           "obj_text": "",
           "scrollable": false,
+          "clickable": false,
           "no_default_style": true,
           "children": {
             "WifiEnPanel": {
@@ -132,6 +133,7 @@
               "align": "center",
               "obj_text": "",
               "scrollable": false,
+              "clickable": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -153,6 +155,9 @@
                   "align": "left_mid",
                   "obj_text": "Wifi Enable",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "style": {
                     "MAIN": {
                       "DEFAULT": {
@@ -172,6 +177,9 @@
                   "align": "right_mid",
                   "obj_text": "",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "style": {
                     "MAIN": {
                       "DEFAULT": {
@@ -194,6 +202,7 @@
               "align": "center",
               "obj_text": "",
               "scrollable": false,
+              "clickable": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -215,6 +224,8 @@
                   "align": "left_mid",
                   "obj_text": "SSID           :",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
                   "style": {
                     "MAIN": {
                       "DEFAULT": {
@@ -285,6 +296,7 @@
               "align": "center",
               "obj_text": "",
               "scrollable": false,
+              "clickable": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -306,6 +318,8 @@
                   "align": "left_mid",
                   "obj_text": "Password  :",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
                   "style": {
                     "MAIN": {
                       "DEFAULT": {

@@ -129,6 +129,7 @@
           "align": "bottom_mid",
           "obj_text": "",
           "scrollable": false,
+          "clickable": false,
           "no_default_style": true,
           "children": {
             "WifiPassPanel2": {
@@ -142,6 +143,7 @@
               "align": "center",
               "obj_text": "",
               "scrollable": false,
+              "clickable": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -163,6 +165,8 @@
                   "align": "left_mid",
                   "obj_text": "Panel Name               :",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
                   "style": {
                     "MAIN": {
                       "DEFAULT": {
@@ -223,6 +227,7 @@
               "align": "center",
               "obj_text": "",
               "scrollable": false,
+              "clickable": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -288,6 +293,7 @@
               "align": "center",
               "obj_text": "",
               "scrollable": false,
+              "clickable": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -309,6 +315,8 @@
                   "align": "left_mid",
                   "obj_text": "Modbus/Bacnet Id    :",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
                   "style": {
                     "MAIN": {
                       "DEFAULT": {
@@ -369,6 +377,7 @@
               "align": "center",
               "obj_text": "",
               "scrollable": false,
+              "clickable": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -390,6 +399,8 @@
                   "align": "left_mid",
                   "obj_text": "Baud Rate                  :",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
                   "style": {
                     "MAIN": {
                       "DEFAULT": {

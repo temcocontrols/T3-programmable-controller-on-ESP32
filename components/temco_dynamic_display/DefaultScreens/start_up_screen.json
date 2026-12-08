@@ -58,8 +58,9 @@
           "x_pos": 0,
           "y_pos": 110,
           "align": "center",
-          "obj_text": "Initialising . . . Dynamic",
-          "scroll_dir": "RIGHT"
+          "obj_text": "Initialising . . .",
+          "scroll_dir": "RIGHT",
+          "scrollable": true
         }
       }
     }

@@ -194,6 +194,26 @@ static const default_resource_entry_t DEFAULT_IMAGES[] = {
 
 static const size_t DEFAULT_IMAGES_COUNT = sizeof(DEFAULT_IMAGES) / sizeof(DEFAULT_IMAGES[0]);
 
+size_t screen_store_default_screen_count(void)
+{
+    return DEFAULT_SCREENS_COUNT;
+}
+
+const char *screen_store_default_screen_name(size_t index)
+{
+    return (index < DEFAULT_SCREENS_COUNT) ? DEFAULT_SCREENS[index].name : NULL;
+}
+
+size_t screen_store_default_image_count(void)
+{
+    return DEFAULT_IMAGES_COUNT;
+}
+
+const char *screen_store_default_image_name(size_t index)
+{
+    return (index < DEFAULT_IMAGES_COUNT) ? DEFAULT_IMAGES[index].name : NULL;
+}
+
 static void log_spiffs_usage(const char *when)
 {
     size_t total = 0, used = 0;
@@ -386,17 +406,32 @@ static size_t embedded_text_len(const char *start, const char *end)
     return len;
 }
 
+static bool file_size_matches(const char *path, size_t want)
+{
+    struct stat st;
+    return stat(path, &st) == 0 && st.st_size > 0 && (size_t)st.st_size == want;
+}
+
 static esp_err_t seed_default_screens_if_empty(void)
 {
     ensure_directories_exist();
+    /* Revision 0 is the firmware-bundled UI.  A later T3000 deploy must not
+     * be overwritten, but a factory slot has to pick up DefaultScreens that
+     * changed in the binary or the JSON-only test keeps showing the old files. */
+    const bool refresh_factory = (screen_txn_revision() == 0);
 
     for (size_t i = 0; i < DEFAULT_SCREENS_COUNT; i++) {
         char path[128];
         snprintf(path, sizeof(path), "%s/%s.json", SCREENS_DIR, DEFAULT_SCREENS[i].name);
-
-        if (!file_looks_complete(path)) {
-            ESP_LOGI(TAG, "Seeding default screen: %s", DEFAULT_SCREENS[i].name);
-            size_t len = embedded_text_len(DEFAULT_SCREENS[i].start, DEFAULT_SCREENS[i].end);
+        size_t len = embedded_text_len(DEFAULT_SCREENS[i].start, DEFAULT_SCREENS[i].end);
+        bool write = !file_looks_complete(path);
+        if (!write && refresh_factory && !file_size_matches(path, len)) {
+            write = true;
+        }
+        if (write) {
+            ESP_LOGI(TAG, "%s default screen: %s",
+                     file_looks_complete(path) ? "Refreshing" : "Seeding",
+                     DEFAULT_SCREENS[i].name);
             if (write_file_replace(path, DEFAULT_SCREENS[i].start, len) != ESP_OK) {
                 ESP_LOGE(TAG, "Failed to create default screen file: %s", path);
             }

@@ -87,7 +87,9 @@
           "y_pos": 15,
           "align": "center",
           "obj_text": "",
+          "clickable": true,
           "scroll_dir": "VER",
+          "scrollable": true,
           "no_default_style": true,
           "children": {
             "Button1": {

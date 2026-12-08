@@ -33,6 +33,8 @@ def collect():
     for fn in sorted(os.listdir(SCREEN_DIR)):
         if not fn.endswith(".c") or not fn.startswith("ui_") or fn.startswith("ui_json"):
             continue
+        if fn in ("ui_runtime_extract.c", "ui_json_boot.c"):
+            continue
         with open(os.path.join(SCREEN_DIR, fn), encoding="utf-8", errors="ignore") as fh:
             src = fh.read()
         for match in DEF_RE.finditer(src):

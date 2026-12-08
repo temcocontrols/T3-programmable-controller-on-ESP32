@@ -4,6 +4,7 @@
 // Project name: TemcoProject
 
 #include "ui.h"
+#include "ui_json_render.h"
 
 lv_obj_t * uic_StartFanBtn;
 lv_obj_t * uic_FanOnTimePanel;
@@ -76,6 +77,7 @@ void ui_event_HomeScreen(lv_event_t * e)
     lv_event_code_t event_code = lv_event_get_code(e);
 
     if(event_code == LV_EVENT_SCREEN_LOADED) {
+        if(ui_json_render_active()) return;
         ShowItem_Animation(ui_WifiSymb, 1000);
         ShowItem_Animation(ui_TemperatureContainer, 200);
         ShowItem_Animation(ui_HumidityContainer, 1000);
@@ -85,6 +87,7 @@ void ui_event_HomeScreen(lv_event_t * e)
         LeftInItem_Animation(ui_ModeBtn, 1000);
     }
     if(event_code == LV_EVENT_SCREEN_LOAD_START) {
+        if(ui_json_render_active()) return;
         _ui_opacity_set(ui_TemperatureContainer, 0);
         _ui_opacity_set(ui_RunTime, 0);
         _ui_opacity_set(ui_WifiSymb, 0);

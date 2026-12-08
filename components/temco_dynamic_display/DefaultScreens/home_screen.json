@@ -90,6 +90,10 @@
           "placeholder": "Time",
           "one_line": true,
           "scrollable": false,
+          "clickable": false,
+          "scroll_elastic": false,
+          "scroll_momentum": false,
+          "scroll_chain": false,
           "scrollbar_mode": "off",
           "style": {
             "MAIN": {
@@ -180,6 +184,7 @@
           "align": "center",
           "obj_text": "",
           "scrollable": false,
+          "clickable": false,
           "no_default_style": true,
           "children": {
             "TempSetPoint1": {
@@ -199,6 +204,9 @@
               "bg_end_angle": 360,
               "rotation": 90,
               "scrollable": false,
+              "scroll_elastic": false,
+              "scroll_momentum": false,
+              "scroll_chain": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -242,6 +250,8 @@
                   "bg_start_angle": 0,
                   "bg_end_angle": 360,
                   "rotation": 90,
+                  "clickable": false,
+                  "click_focusable": false,
                   "style": {
                     "MAIN": {
                       "DEFAULT": {
@@ -282,6 +292,10 @@
               "placeholder": "88.8",
               "one_line": true,
               "scrollable": false,
+              "click_focusable": false,
+              "scroll_elastic": false,
+              "scroll_momentum": false,
+              "scroll_chain": false,
               "scrollbar_mode": "off",
               "style": {
                 "MAIN": {
@@ -308,6 +322,7 @@
                   "obj_text": "",
                   "placeholder": "\u00b0C",
                   "one_line": true,
+                  "clickable": false,
                   "style": {
                     "MAIN": {
                       "DEFAULT": {
@@ -350,6 +365,9 @@
               "obj_text": "",
               "placeholder": "SetPoint",
               "one_line": true,
+              "clickable": false,
+              "click_focusable": false,
+              "gesture_bubble": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -375,6 +393,9 @@
           "obj_text": "",
           "src": "wifisym_Disable",
           "scrollable": false,
+          "scroll_elastic": false,
+          "scroll_momentum": false,
+          "scroll_chain": false,
           "scrollbar_mode": "off",
           "events": {
             "CLICKED": {
@@ -401,6 +422,7 @@
           "align": "center",
           "obj_text": "",
           "scrollable": false,
+          "clickable": false,
           "style": {
             "MAIN": {
               "DEFAULT": {
@@ -446,6 +468,10 @@
               "placeholder": "00%",
               "one_line": true,
               "scrollable": false,
+              "clickable": false,
+              "scroll_elastic": false,
+              "scroll_momentum": false,
+              "scroll_chain": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -472,6 +498,9 @@
           "img_released": "rightarrow",
           "img_pressed": "rightarrow",
           "scrollable": false,
+          "scroll_elastic": false,
+          "scroll_momentum": false,
+          "scroll_chain": false,
           "scrollbar_mode": "off",
           "events": {
             "CLICKED": {
@@ -519,6 +548,7 @@
           "obj_text": "",
           "hidden": true,
           "scrollable": false,
+          "click_focusable": false,
           "style": {
             "MAIN": {
               "DEFAULT": {
@@ -1208,6 +1238,7 @@
           "obj_text": "",
           "hidden": true,
           "scrollable": false,
+          "click_focusable": false,
           "style": {
             "MAIN": {
               "DEFAULT": {

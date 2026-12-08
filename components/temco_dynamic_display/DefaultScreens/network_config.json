@@ -123,6 +123,7 @@
           "align": "bottom_mid",
           "obj_text": "",
           "scrollable": false,
+          "clickable": false,
           "no_default_style": true,
           "children": {
             "IpPanel1": {
@@ -136,6 +137,7 @@
               "align": "center",
               "obj_text": "",
               "scrollable": false,
+              "clickable": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -157,6 +159,8 @@
                   "align": "left_mid",
                   "obj_text": "Assignment    :",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
                   "style": {
                     "MAIN": {
                       "DEFAULT": {
@@ -277,6 +281,7 @@
               "align": "center",
               "obj_text": "",
               "scrollable": false,
+              "clickable": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -298,6 +303,8 @@
                   "align": "left_mid",
                   "obj_text": "IP Address          :",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
                   "style": {
                     "MAIN": {
                       "DEFAULT": {
@@ -330,6 +337,9 @@
                   "obj_text": "",
                   "placeholder": "192",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "scrollbar_mode": "off",
                   "style": {
                     "MAIN": {
@@ -371,6 +381,9 @@
                   "obj_text": "",
                   "placeholder": "168",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "scrollbar_mode": "off",
                   "style": {
                     "MAIN": {
@@ -412,6 +425,9 @@
                   "obj_text": "",
                   "placeholder": "1",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "scrollbar_mode": "off",
                   "style": {
                     "MAIN": {
@@ -453,6 +469,9 @@
                   "obj_text": "",
                   "placeholder": "1",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "scrollbar_mode": "off",
                   "style": {
                     "MAIN": {
@@ -495,6 +514,7 @@
               "align": "center",
               "obj_text": "",
               "scrollable": false,
+              "clickable": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -516,6 +536,8 @@
                   "align": "left_mid",
                   "obj_text": "Subnet                 :",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
                   "style": {
                     "MAIN": {
                       "DEFAULT": {
@@ -548,6 +570,9 @@
                   "obj_text": "",
                   "placeholder": "255",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "scrollbar_mode": "off",
                   "style": {
                     "MAIN": {
@@ -589,6 +614,9 @@
                   "obj_text": "",
                   "placeholder": "255",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "scrollbar_mode": "off",
                   "style": {
                     "MAIN": {
@@ -630,6 +658,9 @@
                   "obj_text": "",
                   "placeholder": "1",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "scrollbar_mode": "off",
                   "style": {
                     "MAIN": {
@@ -671,6 +702,9 @@
                   "obj_text": "",
                   "placeholder": "0",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "scrollbar_mode": "off",
                   "style": {
                     "MAIN": {
@@ -713,6 +747,7 @@
               "align": "center",
               "obj_text": "",
               "scrollable": false,
+              "clickable": false,
               "style": {
                 "MAIN": {
                   "DEFAULT": {
@@ -734,6 +769,8 @@
                   "align": "left_mid",
                   "obj_text": "Gateway              :",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
                   "style": {
                     "MAIN": {
                       "DEFAULT": {
@@ -766,6 +803,9 @@
                   "obj_text": "",
                   "placeholder": "192",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "scrollbar_mode": "off",
                   "style": {
                     "MAIN": {
@@ -807,6 +847,9 @@
                   "obj_text": "",
                   "placeholder": "168",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "scrollbar_mode": "off",
                   "style": {
                     "MAIN": {
@@ -848,6 +891,9 @@
                   "obj_text": "",
                   "placeholder": "1",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "scrollbar_mode": "off",
                   "style": {
                     "MAIN": {
@@ -889,6 +935,9 @@
                   "obj_text": "",
                   "placeholder": "0",
                   "scrollable": false,
+                  "scroll_elastic": false,
+                  "scroll_momentum": false,
+                  "scroll_chain": false,
                   "scrollbar_mode": "off",
                   "style": {
                     "MAIN": {

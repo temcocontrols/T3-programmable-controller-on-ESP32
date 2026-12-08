@@ -4,6 +4,7 @@
 // Project name: TemcoProject
 
 #include "ui.h"
+#include "ui_json_render.h"
 
 lv_obj_t * uic_BackButton;
 lv_obj_t * ui_MainMenu = NULL;
@@ -39,6 +40,7 @@ void ui_event_MainMenu(lv_event_t * e)
     lv_event_code_t event_code = lv_event_get_code(e);
 
     if(event_code == LV_EVENT_SCREEN_LOADED) {
+        if(ui_json_render_active()) return;
         LeftInItem_Animation(ui_Button1, 0);
         RightIn_Animation(ui_Button2, 0);
         LeftInItem_Animation(ui_Button3, 200);
@@ -58,6 +60,7 @@ void ui_event_MainMenu(lv_event_t * e)
         LeftInItem_Animation(ui_CalenderBtn, 600);
     }
     if(event_code == LV_EVENT_SCREEN_LOAD_START) {
+        if(ui_json_render_active()) return;
         _ui_opacity_set(ui_Button1, 0);
         _ui_opacity_set(ui_Button2, 0);
         _ui_opacity_set(ui_Button3, 0);

@@ -17,8 +17,6 @@
 #include "screen_flash_store.h"
 
 #define TAG "DynDisplayAPI"
-#define MAX_SCREENS_LIST 32
-#define MAX_IMAGES_LIST 64
 
 static httpd_handle_t s_server = NULL;
 static bool s_started = false;
@@ -211,106 +209,18 @@ static void resolve_screen_name(char *dst, size_t dst_len, const char *src)
     dst[dst_len - 1] = '\0';
 }
 
-static int screen_slot_index(const char *canonical)
-{
-    for (size_t i = 0; i < k_screen_slot_count; i++) {
-        if (strcmp(canonical, k_screen_slots[i].canonical) == 0) {
-            return (int)i;
-        }
-    }
-    return -1;
-}
-
+/* After a PUT/PATCH of the canonical file, drop the SquareLine widget-name
+ * twin (HomeScreen.json vs home_screen.json).  No directory listing. */
 static void remove_alias_screen_files(const char *canonical)
 {
-    name64_t *listed = name_table_alloc(MAX_SCREENS_LIST);
-    if (!listed) {
-        ESP_LOGW(TAG, "remove_alias_screen_files: no memory for the name table");
+    if (!canonical) return;
+    for (size_t i = 0; i < k_screen_slot_count; i++) {
+        if (strcmp(k_screen_slots[i].canonical, canonical) != 0) continue;
+        if (strcmp(k_screen_slots[i].widget, canonical) != 0) {
+            screen_store_delete_screen(k_screen_slots[i].widget);
+        }
         return;
     }
-    size_t count = 0;
-    if (screen_store_list_screens(listed, MAX_SCREENS_LIST, &count) != ESP_OK) {
-        free(listed);
-        return;
-    }
-
-    for (size_t i = 0; i < count; i++) {
-        char resolved[64];
-        resolve_screen_name(resolved, sizeof(resolved), listed[i]);
-        if (strcmp(resolved, canonical) == 0 && strcmp(listed[i], canonical) != 0) {
-            ESP_LOGI(TAG, "Removing alias screen file '%s' (canonical '%s')", listed[i], canonical);
-            screen_store_delete_screen(listed[i]);
-        }
-    }
-    free(listed);
-}
-
-static void cleanup_all_alias_screen_files(void)
-{
-    /* One directory scan and one name table for the whole sweep. This runs on
-     * every /screens and /device/info request; the old per-slot loop re-listed
-     * the directory and re-allocated the 2 KB table once per screen slot. */
-    name64_t *listed = name_table_alloc(MAX_SCREENS_LIST);
-    if (!listed) {
-        ESP_LOGW(TAG, "cleanup_all_alias_screen_files: no memory for the name table");
-        return;
-    }
-    size_t count = 0;
-    if (screen_store_list_screens(listed, MAX_SCREENS_LIST, &count) != ESP_OK) {
-        free(listed);
-        return;
-    }
-
-    for (size_t i = 0; i < count; i++) {
-        char resolved[64];
-        resolve_screen_name(resolved, sizeof(resolved), listed[i]);
-        if (strcmp(resolved, listed[i]) == 0 || screen_slot_index(resolved) < 0) {
-            continue;
-        }
-        ESP_LOGI(TAG, "Removing alias screen file '%s' (canonical '%s')", listed[i], resolved);
-        screen_store_delete_screen(listed[i]);
-    }
-    free(listed);
-}
-
-static size_t collect_ordered_screen_names(char names[][64], size_t max_count)
-{
-    name64_t *listed = name_table_alloc(MAX_SCREENS_LIST);
-    size_t listed_count = 0;
-    if (listed) {
-        screen_store_list_screens(listed, MAX_SCREENS_LIST, &listed_count);
-    } else {
-        /* OOM: fall back to the built-in slot order only. */
-        ESP_LOGW(TAG, "collect_ordered_screen_names: no memory for the name table");
-    }
-
-    size_t out = 0;
-    for (size_t i = 0; i < k_screen_slot_count && out < max_count; i++) {
-        strncpy(names[out], k_screen_slots[i].canonical, 63);
-        names[out][63] = '\0';
-        out++;
-    }
-
-    for (size_t i = 0; i < listed_count && out < max_count; i++) {
-        char resolved[64];
-        resolve_screen_name(resolved, sizeof(resolved), listed[i]);
-        if (screen_slot_index(resolved) >= 0) {
-            continue;
-        }
-        bool dup = false;
-        for (size_t j = 0; j < out; j++) {
-            if (strcmp(names[j], resolved) == 0) {
-                dup = true;
-                break;
-            }
-        }
-        if (dup) continue;
-        strncpy(names[out], resolved, 63);
-        names[out][63] = '\0';
-        out++;
-    }
-    free(listed);
-    return out;
 }
 
 // --------------------------------------------------------------------------
@@ -319,22 +229,10 @@ static size_t collect_ordered_screen_names(char names[][64], size_t max_count)
 
 static esp_err_t info_handler(httpd_req_t *req)
 {
-    cleanup_all_alias_screen_files();
-
-    /* 6 KB of name tables used to sit on the 8 KB httpd stack; see the note on
-     * `name_table_alloc`. */
-    name64_t *screen_names = name_table_alloc(MAX_SCREENS_LIST);
-    name64_t *image_names = name_table_alloc(MAX_IMAGES_LIST);
-    if (!screen_names || !image_names) {
-        free(screen_names);
-        free(image_names);
-        ESP_LOGE(TAG, "info_handler: no memory for the name tables");
-        return send_error(req, 503, "no memory for the device inventory");
-    }
-
-    size_t screen_count = collect_ordered_screen_names(screen_names, MAX_SCREENS_LIST);
-    size_t image_count = 0;
-    screen_store_list_images(image_names, MAX_IMAGES_LIST, &image_count);
+    /* Catalog only: never readdir SPIFFS or put name tables on the 8 KB HTTP
+     * stack.  That combination is what Guru-Meditation'd GET /device/info. */
+    const size_t screen_count = screen_store_default_screen_count();
+    const size_t image_count = screen_store_default_image_count();
 
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "panel_name", "T3-ESP32");
@@ -347,19 +245,22 @@ static esp_err_t info_handler(httpd_req_t *req)
 
     cJSON *scr_obj = cJSON_CreateObject();
     for (size_t i = 0; i < screen_count; i++) {
+        const char *name = screen_store_default_screen_name(i);
+        if (!name) continue;
         char key[24];
         snprintf(key, sizeof(key), "screen%u", (unsigned)(i + 1));
-        cJSON_AddStringToObject(scr_obj, key, screen_names[i]);
+        cJSON_AddStringToObject(scr_obj, key, name);
     }
 
     cJSON_AddNumberToObject(root, "screen_count", (double)screen_count);
     cJSON_AddItemToObject(root, "screens", scr_obj);
 
-    cJSON_AddNumberToObject(root, "image_count", image_count);
+    cJSON_AddNumberToObject(root, "image_count", (double)image_count);
     cJSON *img_arr = cJSON_CreateArray();
     for (size_t i = 0; i < image_count; i++)
     {
-        cJSON_AddItemToArray(img_arr, cJSON_CreateString(image_names[i]));
+        const char *name = screen_store_default_image_name(i);
+        if (name) cJSON_AddItemToArray(img_arr, cJSON_CreateString(name));
     }
     cJSON_AddItemToObject(root, "images", img_arr);
 
@@ -399,33 +300,31 @@ static esp_err_t info_handler(httpd_req_t *req)
 
 static esp_err_t screens_get_all_handler(httpd_req_t *req)
 {
-    cleanup_all_alias_screen_files();
-
-    name64_t *screen_names = name_table_alloc(MAX_SCREENS_LIST);
-    if (!screen_names) {
-        ESP_LOGE(TAG, "screens_get_all_handler: no memory for the name table");
-        return send_error(req, 503, "no memory for the screen list");
-    }
-    size_t count = collect_ordered_screen_names(screen_names, MAX_SCREENS_LIST);
+    const size_t count = screen_store_default_screen_count();
 
     set_cors_headers(req);
     httpd_resp_send_chunk(req, "{\"screens\":[", HTTPD_RESP_USE_STRLEN);
 
+    bool sent_any = false;
     for (size_t i = 0; i < count; i++)
     {
+        const char *screen_name = screen_store_default_screen_name(i);
+        if (!screen_name) continue;
+
         char *raw_json = NULL;
         size_t raw_len = 0;
 
-        if (screen_store_get_screen(screen_names[i], &raw_json, &raw_len) == ESP_OK && raw_json)
+        if (screen_store_get_screen(screen_name, &raw_json, &raw_len) == ESP_OK && raw_json)
         {
 
             char head[128];
-            snprintf(head, sizeof(head), "%s{\"name\":\"%s\",\"json\":", (i > 0) ? "," : "", screen_names[i]);
+            snprintf(head, sizeof(head), "%s{\"name\":\"%s\",\"json\":", sent_any ? "," : "", screen_name);
+            sent_any = true;
 
             esp_err_t ret = httpd_resp_send_chunk(req, head, HTTPD_RESP_USE_STRLEN);
             if (ret != ESP_OK)
             {
-                ESP_LOGW(TAG, "Header send failed at screen %s: %s", screen_names[i], esp_err_to_name(ret));
+                ESP_LOGW(TAG, "Header send failed at screen %s: %s", screen_name, esp_err_to_name(ret));
                 free(raw_json);
                 free(screen_names);
                 return ret;
@@ -440,7 +339,7 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
                 p++;
                 while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
                 char name_check[70];
-                snprintf(name_check, sizeof(name_check), "\"%s\"", screen_names[i]);
+                snprintf(name_check, sizeof(name_check), "\"%s\"", screen_name);
                 if (strncmp(p, name_check, strlen(name_check)) == 0)
                 {
                     is_wrapped = true;
@@ -455,7 +354,7 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
 
                 if (parsed)
                 {
-                    cJSON *wrapper = cJSON_GetObjectItem(parsed, screen_names[i]);
+                    cJSON *wrapper = cJSON_GetObjectItem(parsed, screen_name);
                     inner_json = (wrapper && wrapper->type == cJSON_Object) ? wrapper : parsed;
                 }
 
@@ -473,7 +372,7 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
 
             if (ret != ESP_OK)
             {
-                ESP_LOGW(TAG, "Body send failed at screen %s: %s", screen_names[i], esp_err_to_name(ret));
+                ESP_LOGW(TAG, "Body send failed at screen %s: %s", screen_name, esp_err_to_name(ret));
                 free(raw_json);
                 free(screen_names);
                 return ret;
@@ -482,7 +381,7 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
             ret = httpd_resp_send_chunk(req, "}", 1);
             if (ret != ESP_OK)
             {
-                ESP_LOGW(TAG, "Closing brace send failed at screen %s: %s", screen_names[i], esp_err_to_name(ret));
+                ESP_LOGW(TAG, "Closing brace send failed at screen %s: %s", screen_name, esp_err_to_name(ret));
                 free(raw_json);
                 free(screen_names);
                 return ret;
@@ -945,17 +844,9 @@ static esp_err_t reset_defaults_handler(httpd_req_t *req)
      * in "auto" returns the panel to the compiled screens */
     screen_deploy_notify_applied();
 
-    name64_t *screen_names = name_table_alloc(MAX_SCREENS_LIST);
-    if (!screen_names) {
-        ESP_LOGE(TAG, "reset_defaults_handler: no memory for the name table");
-        return send_error(req, 503, "screens restored but no memory to count them");
-    }
-    size_t screen_count = 0;
-    screen_store_list_screens(screen_names, MAX_SCREENS_LIST, &screen_count);
-    free(screen_names);
-
     char resp[96];
-    snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"screens_restored\":%u}", (unsigned)screen_count);
+    snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"screens_restored\":%u}",
+             (unsigned)screen_store_default_screen_count());
     return send_json_str(req, resp);
 }
 
@@ -973,6 +864,11 @@ static esp_err_t options_handler(httpd_req_t *req)
 esp_err_t dynamic_display_reset_to_defaults(void)
 {
     return screen_store_reset_to_defaults();
+}
+
+esp_err_t dynamic_display_prepare_storage(void)
+{
+    return screen_store_init();
 }
 
 void dynamic_display_task(void *pvParameters)

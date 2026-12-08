@@ -86,6 +86,12 @@ esp_err_t screen_store_get_image(const char *name, char **out_buf, size_t *out_s
 esp_err_t screen_store_delete_image(const char *name);
 esp_err_t screen_store_list_images(char names[][64], size_t max_count, size_t *out_count);
 
+/* Firmware-bundled catalog.  Safe on the HTTP task: no SPIFFS, no large stack. */
+size_t screen_store_default_screen_count(void);
+const char *screen_store_default_screen_name(size_t index);
+size_t screen_store_default_image_count(void);
+const char *screen_store_default_image_name(size_t index);
+
 #ifdef __cplusplus
 }
 #endif
