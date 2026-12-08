@@ -10,7 +10,7 @@
 /* 定义此宏将把 Port 2 (Main RS485) 切换为 USB CDC 虚拟串口 */
 //#define USE_USB_CDC_MAIN
 
-#define SOFTREV     6909
+#define SOFTREV     67
 
 
 #define		SW_OFF 	 0

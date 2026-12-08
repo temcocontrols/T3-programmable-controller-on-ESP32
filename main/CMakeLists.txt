@@ -21,6 +21,7 @@ idf_component_register(		SRCS
 							"HUB_Module/hub_network_manager.c"
 							"HUB_Module/hub_w5500.c"
 							"flash.c"
+							"bacnet_link_glue.c"
 							"pro_info.c"
 #							"scd40.c"
 							"store.c"
@@ -115,7 +116,6 @@ idf_component_register(		SRCS
 						mbedtls
 						nvs_flash
 						spi_flash
-						temco_IO_control
 						temco_bacnet
 						temco_dynamic_display
 						esp_wireguard
