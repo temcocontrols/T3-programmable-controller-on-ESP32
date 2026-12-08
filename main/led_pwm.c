@@ -823,23 +823,6 @@ void hub_heartbeat_start(void)
 	xTaskCreate(fan_led_task, "fan_led_task", 2048, NULL, 1, NULL);
 }
 
-/* Hub-only heartbeat starter. led_init() configures the fan-module LED pins
- * (GPIO4/18/19/22), which collide with hub peripherals: GPIO18 is the A7608
- * modem RX and GPIO4 is SIM1 detect. The hub owns only the heartbeat LED on
- * GPIO23, so configure just that pin and start the same signature task.
- * In normal operation fan_led_task drives only LED_HEART_BEAT. */
-void hub_heartbeat_start(void)
-{
-	gpio_config_t io_conf;
-	io_conf.intr_type = GPIO_INTR_DISABLE;
-	io_conf.mode = GPIO_MODE_OUTPUT;
-	io_conf.pin_bit_mask = LED_HEART_BEAT_SEL;
-	io_conf.pull_down_en = 0;
-	io_conf.pull_up_en = 0;
-	gpio_config(&io_conf);
-
-	xTaskCreate(fan_led_task, "fan_led_task", 2048, NULL, 1, NULL);
-}
 #if 0
 static QueueHandle_t gpio_evt_queue = NULL;
 static uint32_t pulseValue = 0;

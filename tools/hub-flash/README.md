@@ -46,3 +46,29 @@ python tools/hub-flash/watch_boot.py <ip>
 - Next step: find why `esp_ota_set_boot_partition` does not take effect on this
   unit. The partition table on the device, not the table in this repo, decides
   the slot. Check the boot slot before any further flash.
+
+## Known state, 2026-12-08 afternoon
+
+- A clean build of `plc/hb-led-signature` now exists:
+  `build/temco_app.bin`, 3,528,032 bytes. The duplicate `hub_heartbeat_start()`
+  in `led_pwm.c` was removed before this build.
+- The network flash completes: 3445 KB, `Command=2`, one resend, and the unit
+  stores the new file MD5 in `HR1993..1996` (`EA0EBFDD E06B C793`).
+- The unit still boots the old app after it. `/status` returns
+  `{"ip","id","baud"}`, `/hub` returns 404.
+- The vendor tool then stopped connecting. A second flash attempt did nothing,
+  and the repo drivers (`install.py`, `catch_loader.py`) get no `ReceiveDHCP`
+  reply. The unit no longer enters the network loader.
+- At about 14:10 the setup page `POST /save` was used to force a restart. The
+  unit went off the LAN: no HTTP, no Modbus, no ARP entry. It needs a power
+  cycle, then a serial flash.
+- `tools/probe/` now builds a bootstrap installer, `tools/probe/build/temco_app.bin`,
+  375,936 bytes, that fits the 1 MB slot. It serves `/probe` with the true
+  partition table and `POST /install` to write an app image into the 6 MB slot.
+- Blocked: `COM4` (PL2303GT) gives `No serial data received` with esptool, stub
+  or no stub. The ESP32 does not enter download mode from the host.
+- To recover: power cycle the hub, put the ESP32 in download mode by hand
+  (hold BOOT, tap RESET), then
+  `esptool -p COM4 -b 460800 write_flash @build\flash_args` with the bootloader,
+  partition table, otadata and app.
+

@@ -23,10 +23,12 @@
 #include "esp_eth_driver.h"
 #include "esp_http_server.h"
 #include "driver/gpio.h"
+#include "lwip/inet.h"
+#include "lwip/ip_addr.h"
 
 #include "hub_w5500.h"
 
-#define LED_HEART GPIO_NUM_23
+#define LED_HEART ((gpio_num_t)23)
 
 static const char *TAG = "probe";
 static esp_eth_handle_t s_eth = NULL;
@@ -144,6 +146,80 @@ static esp_err_t reboot_get(httpd_req_t *req)
     return ESP_OK;
 }
 
+/* POST the app image here.  The image is written into the factory slot when
+ * that slot is not the one we run from, so a large app can be pushed from a
+ * small bootstrap image.  */
+static esp_err_t install_post(httpd_req_t *req)
+{
+    static char msg[256];
+    static uint8_t buf[1024];
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    const esp_partition_t *tgt = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
+
+    if (tgt && tgt == run) tgt = NULL;
+    if (!tgt) tgt = esp_ota_get_next_update_partition(NULL);
+    if (!tgt) {
+        snprintf(msg, sizeof(msg), "{\"ok\":false,\"err\":\"no target slot\"}");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, msg);
+    }
+
+    size_t total = req->content_len;
+    if (total == 0 || total > tgt->size) {
+        snprintf(msg, sizeof(msg),
+                 "{\"ok\":false,\"err\":\"image %u does not fit %s (%u)\"}",
+                 (unsigned)total, tgt->label, (unsigned)tgt->size);
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, msg);
+    }
+
+    ESP_LOGI(TAG, "install %u bytes into %s @0x%lx", (unsigned)total,
+             tgt->label, (unsigned long)tgt->address);
+
+    size_t erase = (total + 4095) & ~(size_t)4095;
+    esp_err_t err = esp_partition_erase_range(tgt, 0, erase);
+    if (err != ESP_OK) {
+        snprintf(msg, sizeof(msg), "{\"ok\":false,\"err\":\"erase %d\"}", (int)err);
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, msg);
+    }
+
+    size_t got = 0;
+    while (got < total) {
+        size_t want = total - got;
+        if (want > sizeof(buf)) want = sizeof(buf);
+        int n = httpd_req_recv(req, (char *)buf, want);
+        if (n <= 0) {
+            snprintf(msg, sizeof(msg),
+                     "{\"ok\":false,\"err\":\"recv %d at %u\"}", n, (unsigned)got);
+            httpd_resp_set_type(req, "application/json");
+            return httpd_resp_sendstr(req, msg);
+        }
+        err = esp_partition_write(tgt, got, buf, n);
+        if (err != ESP_OK) {
+            snprintf(msg, sizeof(msg),
+                     "{\"ok\":false,\"err\":\"write %d at %u\"}", (int)err, (unsigned)got);
+            httpd_resp_set_type(req, "application/json");
+            return httpd_resp_sendstr(req, msg);
+        }
+        got += n;
+    }
+
+    err = esp_ota_set_boot_partition(tgt);
+    snprintf(msg, sizeof(msg),
+             "{\"ok\":%s,\"slot\":\"%s\",\"addr\":\"0x%lx\",\"bytes\":%u,\"boot\":%d}",
+             err == ESP_OK ? "true" : "false", tgt->label,
+             (unsigned long)tgt->address, (unsigned)got, (int)err);
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t r = httpd_resp_sendstr(req, msg);
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(800));
+        esp_restart();
+    }
+    return r;
+}
+
 static void start_http(void)
 {
     httpd_handle_t srv = NULL;
@@ -155,12 +231,14 @@ static void start_http(void)
         ESP_LOGE(TAG, "httpd start failed");
         return;
     }
-    httpd_uri_t u_root   = { .uri = "/",       .method = HTTP_GET, .handler = root_get };
-    httpd_uri_t u_probe  = { .uri = "/probe",  .method = HTTP_GET, .handler = probe_get };
-    httpd_uri_t u_reboot = { .uri = "/reboot", .method = HTTP_GET, .handler = reboot_get };
+    httpd_uri_t u_root    = { .uri = "/",        .method = HTTP_GET,  .handler = root_get };
+    httpd_uri_t u_probe   = { .uri = "/probe",   .method = HTTP_GET,  .handler = probe_get };
+    httpd_uri_t u_reboot  = { .uri = "/reboot",  .method = HTTP_GET,  .handler = reboot_get };
+    httpd_uri_t u_install = { .uri = "/install", .method = HTTP_POST, .handler = install_post };
     httpd_register_uri_handler(srv, &u_root);
     httpd_register_uri_handler(srv, &u_probe);
     httpd_register_uri_handler(srv, &u_reboot);
+    httpd_register_uri_handler(srv, &u_install);
     ESP_LOGI(TAG, "httpd on :80");
 }
 
