@@ -281,7 +281,8 @@ jobs:
                 if [ "${current}" != "${SHA}" ]; then
                   echo "Copilot committed ${current}. This job can finish."
                 else
-                  echo "Copilot finished without a new commit."
+                  echo "::error::Copilot finished without a new commit."
+                  exit 1
                 fi
                 exit 0
                 ;;

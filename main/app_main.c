@@ -4818,11 +4818,8 @@ static void hub_lte_process_task(void *pvParameters)
 	}
 }
 
-extern int copilot_validation_build(void);
-
 void app_main()
 {
-	(void)copilot_validation_build();
 
     /* This helper function configures Wi-Fi or Ethernet, as selected in menuconfig.
      * Read "Establishing Wi-Fi or Ethernet Connection" section in
