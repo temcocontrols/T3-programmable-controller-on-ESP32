@@ -280,11 +280,6 @@ static esp_err_t info_handler(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "dark_theme", true);
     cJSON_AddStringToObject(root, "color_format", "RGB565");
 
-    /* Release the name tables before serialising: the printed JSON is another
-     * full copy on an already tight internal heap. */
-    free(screen_names);
-    free(image_names);
-
     char *json_out = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
 
@@ -326,7 +321,6 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
             {
                 ESP_LOGW(TAG, "Header send failed at screen %s: %s", screen_name, esp_err_to_name(ret));
                 free(raw_json);
-                free(screen_names);
                 return ret;
             }
 
@@ -374,7 +368,6 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
             {
                 ESP_LOGW(TAG, "Body send failed at screen %s: %s", screen_name, esp_err_to_name(ret));
                 free(raw_json);
-                free(screen_names);
                 return ret;
             }
 
@@ -383,7 +376,6 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
             {
                 ESP_LOGW(TAG, "Closing brace send failed at screen %s: %s", screen_name, esp_err_to_name(ret));
                 free(raw_json);
-                free(screen_names);
                 return ret;
             }
 
@@ -393,7 +385,6 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
 
     httpd_resp_send_chunk(req, "],\"meta\":{\"panel_name\":\"T3-ESP32\",\"serial_number\":0}}", HTTPD_RESP_USE_STRLEN);
     esp_err_t out = httpd_resp_send_chunk(req, NULL, 0);
-    free(screen_names);
     return out;
 }
 
