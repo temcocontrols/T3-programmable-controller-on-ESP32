@@ -1,10 +1,10 @@
 # Two checks, separate from Lint, Firmware Unit Tests, and Build Firmware.
 #
 # Copilot review asks Copilot to review the pull request, then stays running
-# until that review is submitted. If the review left comments, it starts a
-# cloud agent to fix them on the same branch.
+# until that review is submitted.
 # Copilot fix CI waits until lint, the unit tests, and the firmware build
-# finish, and starts a cloud agent only when one of them has failed.
+# finish. A shared dispatch starts one cloud agent if the review left comments
+# or one of the checks failed.
 #
 # COPILOT_TOKEN must be a fine-grained personal access token for a user with
 # Copilot Business or Copilot Enterprise. Repository permissions: Agent tasks
@@ -19,6 +19,10 @@ on:
   pull_request:
     types: [opened, reopened, synchronize]
 
+concurrency:
+  group: copilot-${{ github.repository }}-${{ github.event.pull_request.head.ref }}
+  cancel-in-progress: true
+
 jobs:
   review:
     name: Copilot review
@@ -28,6 +32,11 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    outputs:
+      has_comments: ${{ steps.review.outputs.has_comments }}
+      state: ${{ steps.review.outputs.state }}
+      comments: ${{ steps.review.outputs.comments }}
+      body: ${{ steps.review.outputs.body }}
     steps:
       - name: Ask Copilot to review this pull request
         env:
@@ -57,8 +66,10 @@ jobs:
           date -u -d '2 minutes ago' +%Y-%m-%dT%H:%M:%SZ > "${RUNNER_TEMP}/copilot-review-since.txt"
 
       - name: Wait until the Copilot review is submitted
+        id: review
         env:
           COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+          GH_TOKEN: ${{ secrets.COPILOT_TOKEN }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
@@ -72,25 +83,23 @@ jobs:
           state=""
           review_id=""
           while [ "${SECONDS}" -lt "${deadline}" ]; do
-            curl -sS \
+            gh api --paginate --slurp \
               -H "Authorization: Bearer ${COPILOT_TOKEN}" \
               -H "Accept: application/vnd.github+json" \
               -H "X-GitHub-Api-Version: 2026-03-10" \
-              "https://api.github.com/repos/${REPO}/pulls/${PR}/reviews?per_page=100" \
+              "repos/${REPO}/pulls/${PR}/reviews?per_page=100" \
               > /tmp/reviews.json
-            read -r review_id state <<EOF
-          $(jq -r --arg sha "${SHA}" --arg since "${since}" '
-            if type != "array" then ""
-            else
-              [ .[]
-                | select((.user.login // "") | test("copilot"; "i"))
+            review=$(jq -r --arg sha "${SHA}" --arg since "${since}" '
+              [ .[] | .[]
+                | select(.user.login == "copilot-pull-request-reviewer[bot]" and .user.id == 175728472)
                 | select(.commit_id == $sha)
                 | select(.state == "COMMENTED" or .state == "APPROVED" or .state == "CHANGES_REQUESTED")
                 | select((.submitted_at // "") >= $since)
               ] | sort_by(.submitted_at) | last
               | if . == null then "" else "\(.id) \(.state)" end
-            end
           ' /tmp/reviews.json)
+            read -r review_id state <<EOF
+          ${review}
           EOF
             echo "Copilot review for ${SHA}: ${state:-waiting}"
             if [ -n "${state}" ]; then
@@ -102,83 +111,106 @@ jobs:
             echo "::error::Copilot review was still waiting after 25 minutes."
             exit 1
           fi
-          curl -sS \
+          gh api --paginate --slurp \
             -H "Authorization: Bearer ${COPILOT_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2026-03-10" \
-            "https://api.github.com/repos/${REPO}/pulls/${PR}/comments?per_page=100" \
+            "repos/${REPO}/pulls/${PR}/reviews/${review_id}/comments?per_page=100" \
             > /tmp/comments.json
-          printf '%s\n' "${state}" > "${RUNNER_TEMP}/copilot-review-state.txt"
-          jq -r --argjson id "${review_id}" '
-            if type != "array" then ""
-            else
-              [ .[]
-                | select(.pull_request_review_id == $id)
+          jq -r '
+              [ .[] | .[]
                 | "- \(.path):\(.line // .original_line // "") \(.body)"
               ] | join("\n\n")
-            end
           ' /tmp/comments.json > "${RUNNER_TEMP}/copilot-review-comments.txt"
           jq -r --argjson id "${review_id}" '
-            if type != "array" then ""
-            else
-              [ .[] | select(.id == $id) ] | last | .body // ""
-            end
+            [ .[] | .[] | select(.id == $id) ] | last | .body // ""
           ' /tmp/reviews.json > "${RUNNER_TEMP}/copilot-review-body.txt"
+          if [ "$(jq '[.[][]] | length' /tmp/comments.json)" -gt 0 ]; then
+            echo "has_comments=true" >> "${GITHUB_OUTPUT}"
+          fi
+          echo "state=${state}" >> "${GITHUB_OUTPUT}"
+          echo "comments=$(base64 -w 0 "${RUNNER_TEMP}/copilot-review-comments.txt")" >> "${GITHUB_OUTPUT}"
+          echo "body=$(base64 -w 0 "${RUNNER_TEMP}/copilot-review-body.txt")" >> "${GITHUB_OUTPUT}"
           echo "Copilot review submitted: ${state}"
 
-      - name: Ask the Copilot cloud agent to fix the review comments
+  dispatch:
+    name: Dispatch Copilot fixes
+    needs: [review, fix]
+    if: "!cancelled() && github.event.pull_request.head.repo.full_name == github.repository && (needs.review.outputs.has_comments == 'true' || needs.fix.outputs.result == 'failed')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      pull-requests: read
+      contents: read
+    steps:
+      - name: Ask the Copilot cloud agent to fix the findings
         env:
           COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.COPILOT_TOKEN }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          PR_ID: ${{ github.event.pull_request.id }}
           SHA: ${{ github.event.pull_request.head.sha }}
           HEAD: ${{ github.event.pull_request.head.ref }}
           BASE: ${{ github.event.pull_request.base.ref }}
+          HAS_COMMENTS: ${{ needs.review.outputs.has_comments }}
+          REVIEW_STATE: ${{ needs.review.outputs.state }}
+          REVIEW_COMMENTS: ${{ needs.review.outputs.comments }}
+          REVIEW_BODY: ${{ needs.review.outputs.body }}
+          CHECK_RESULT: ${{ needs.fix.outputs.result }}
+          FAILED_CHECKS: ${{ needs.fix.outputs.failed }}
         run: |
           set -eu
           if [ -z "${COPILOT_TOKEN}" ]; then
+            echo "::warning::COPILOT_TOKEN is not set. No agent was started."
             exit 0
           fi
-          state=$(cat "${RUNNER_TEMP}/copilot-review-state.txt")
-          comments=$(cat "${RUNNER_TEMP}/copilot-review-comments.txt")
-          body=$(cat "${RUNNER_TEMP}/copilot-review-body.txt")
-          if [ -z "${comments}" ] && [ "${state}" = "APPROVED" ]; then
-            echo "Copilot approved the pull request and left no line comments. No agent was started."
-            exit 0
-          fi
-          if [ -z "${comments}" ] && [ -z "${body}" ]; then
-            echo "Copilot submitted a review with no comments to fix."
-            exit 0
-          fi
-          message=$(curl -sS \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${REPO}/commits/${SHA}" \
-            | jq -r '.commit.message // ""')
-          case "${message}" in
-            *"Co-authored-by: Copilot"*)
-              echo "The latest commit already came from the Copilot agent. Not starting another one."
+          printf '%s' "${REVIEW_COMMENTS}" | base64 -d > "${RUNNER_TEMP}/copilot-review-comments.txt"
+          printf '%s' "${REVIEW_BODY}" | base64 -d > "${RUNNER_TEMP}/copilot-review-body.txt"
+          deadline=$((SECONDS + 110 * 60))
+          while :; do
+            current=$(gh api "repos/${REPO}/pulls/${PR}" --jq '.head.sha')
+            if [ "${current}" != "${SHA}" ]; then
+              echo "Pull request head has changed. No agent was started."
               exit 0
-              ;;
-          esac
-          active=$(curl -sS \
+            fi
+            tasks=$(gh api --paginate --slurp \
             -H "Authorization: Bearer ${COPILOT_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2026-03-10" \
-            "https://api.github.com/agents/repos/${REPO}/tasks" \
-            | jq -r '[.tasks[]? | select(.state == "queued" or .state == "in_progress" or .state == "waiting_for_user")] | length')
-          if [ "${active}" != "0" ]; then
-            echo "A Copilot cloud agent task is already running. Not starting another one."
+            "agents/repos/${REPO}/tasks?per_page=100&state=queued,in_progress,waiting_for_user")
+            active=$(printf '%s' "${tasks}" | jq --arg pr "${PR}" --argjson pr_id "${PR_ID}" --arg head "${HEAD}" '
+              [ .[] | .tasks[]
+                | select(.state == "queued" or .state == "in_progress" or .state == "waiting_for_user")
+                | select((.name // "" | startswith("Pull request #" + $pr + " "))
+                  or any(.artifacts[]?; (.type == "pull" and .data.id == $pr_id)
+                    or (.type == "branch" and .data.head_ref == $head)))
+              ] | length')
+            if [ "${active}" = "0" ]; then
+              break
+            fi
+            if [ "${SECONDS}" -ge "${deadline}" ]; then
+              echo "::error::A Copilot task for this pull request is still active after 110 minutes."
+              exit 1
+            fi
+            echo "Waiting for ${active} active Copilot task(s) for this pull request."
+            sleep 30
+          done
+          current=$(gh api "repos/${REPO}/pulls/${PR}" --jq '.head.sha')
+          if [ "${current}" != "${SHA}" ]; then
+            echo "Pull request head has changed. No agent was started."
             exit 0
           fi
           jq -n \
             --rawfile body "${RUNNER_TEMP}/copilot-review-body.txt" \
             --rawfile comments "${RUNNER_TEMP}/copilot-review-comments.txt" \
             --arg pr "${PR}" --arg sha "${SHA}" --arg head "${HEAD}" \
-            --arg base "${BASE}" --arg state "${state}" \
-            '{prompt: ("Pull request #" + $pr + " has a Copilot code review on branch " + $head + " at " + $sha + ".\nThe review state is " + $state + ".\nFix every review comment in the source, on the existing branch " + $head + ".\nReview summary:\n" + $body + "\nLine comments:\n" + $comments + "\nDo not open a new pull request.\nDo not skip a check, delete a test, or add a cppcheck suppression to hide a failure."), base_ref: $base, head_ref: $head, create_pull_request: false}' \
+            --arg base "${BASE}" --arg state "${REVIEW_STATE}" \
+            --arg has_comments "${HAS_COMMENTS}" --arg result "${CHECK_RESULT}" --arg failed "${FAILED_CHECKS}" \
+            '{prompt: ("Pull request #" + $pr + " on branch " + $head + " at " + $sha + ".\n"
+              + (if $has_comments == "true" then "Fix every Copilot review comment in the source.\nReview state: " + $state + "\nReview summary:\n" + $body + "\nLine comments:\n" + $comments + "\n" else "" end)
+              + (if $result == "failed" then "Failed checks: " + $failed + ". Read the failed GitHub Actions logs and fix the source. Lint is cppcheck in .github/workflows/lint.yml. Firmware Unit Tests must pass on Ubuntu and Windows; the gate is All Tests Passed in .github/workflows/unit_tests.yml. Build Firmware is idf.py build in .github/workflows/build.yml.\n" else "" end)
+              + "Do not open a new pull request. Commit and push fixes to the existing branch. Do not skip a check, delete a test, or add a cppcheck suppression to hide a failure."), base_ref: $base, head_ref: $head, create_pull_request: false}' \
             > /tmp/task.json
           code=$(curl -sS -o /tmp/task-response.json -w "%{http_code}" \
             -X POST \
@@ -203,16 +235,16 @@ jobs:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    outputs:
+      result: ${{ steps.checks.outputs.result }}
+      failed: ${{ steps.checks.outputs.failed }}
     steps:
-      - name: Fix a failed lint, test, or build check
+      - name: Wait for lint, test, and build checks
+        id: checks
         env:
-          COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
-          BRANCH: ${{ github.event.pull_request.head.ref }}
-          BASE: ${{ github.event.pull_request.base.ref }}
-          PR: ${{ github.event.pull_request.number }}
         run: |
           set -eu
           deadline=$((SECONDS + 45 * 60))
@@ -224,8 +256,7 @@ jobs:
               -H "Accept: application/vnd.github+json" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
               "https://api.github.com/repos/${REPO}/commits/${SHA}/check-runs?per_page=100")
-            read -r result failed <<EOF
-          $(printf '%s' "${json}" | jq -r '
+            check_result=$(printf '%s' "${json}" | jq -r '
             ["lint", "build", "All Tests Passed"] as $need
             | [ .check_runs
                 | group_by(.name)[]
@@ -241,6 +272,8 @@ jobs:
                 "passed"
               end
           ')
+            read -r result failed <<EOF
+          ${check_result}
           EOF
             echo "Checks: ${result} ${failed}"
             if [ "${result}" = "passed" ] || [ "${result}" = "failed" ]; then
@@ -253,35 +286,8 @@ jobs:
             exit 0
           fi
           if [ "${result}" = "passed" ]; then
-            echo "Lint, unit tests, and the firmware build passed. Copilot was not started."
+            echo "Lint, unit tests, and the firmware build passed."
             exit 0
           fi
-          if [ -z "${COPILOT_TOKEN}" ]; then
-            echo "::warning::${failed} failed on pull request #${PR}, but COPILOT_TOKEN is not set. Add that repository secret before Copilot can fix it."
-            exit 0
-          fi
-          PROMPT="Pull request #${PR} has a failed check: ${failed}.
-          The pull request branch is ${BRANCH} at ${SHA}.
-          Read the failed GitHub Actions log.
-          Lint is the cppcheck job in .github/workflows/lint.yml.
-          Firmware Unit Tests must pass on both Ubuntu and Windows. The gate job is All Tests Passed, in .github/workflows/unit_tests.yml.
-          Build Firmware is idf.py build, in .github/workflows/build.yml.
-          Fix the source so the failed check passes.
-          Do not skip a check, delete a test, or add a cppcheck suppression to hide the failure.
-          Commit and push the fix directly to the existing branch ${BRANCH}. The pull request base branch is ${BASE}. Do not open a new pull request."
-          jq -n --arg prompt "${PROMPT}" --arg base "${BASE}" --arg head "${BRANCH}" \
-            '{prompt: $prompt, base_ref: $base, head_ref: $head, create_pull_request: false}' > /tmp/task.json
-          code=$(curl -sS -o /tmp/task-response.json -w "%{http_code}" \
-            -X POST \
-            -H "Authorization: Bearer ${COPILOT_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/agents/repos/${REPO}/tasks" \
-            --data @/tmp/task.json)
-          echo "Copilot task response ${code}"
-          cat /tmp/task-response.json
-          echo
-          case "${code}" in
-            200|201|202) exit 0 ;;
-            *) exit 1 ;;
-          esac
+          echo "result=failed" >> "${GITHUB_OUTPUT}"
+          echo "failed=${failed}" >> "${GITHUB_OUTPUT}"
