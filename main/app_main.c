@@ -4902,6 +4902,9 @@ void app_main()
      * TSTATs keep their own path: only the hub is started here. */
     if (Modbus.mini_type == PROJECT_HUB) {
         wifi_web_server_watch_ethernet();
+        /* Start the heartbeat LED so the four-blip signature runs on the hub.
+         * led_init() is not safe here: it also drives the fan-module pins. */
+        hub_heartbeat_start();
     }
 
 	xTaskCreate(wifi_task, "wifi_task", 6000, NULL, 5, &main_task_handle[1]);

@@ -68,7 +68,7 @@ dependencies:
   idf:
     source:
       type: idf
-    version: 5.5.3
+    version: 5.5.5
   jorgecis/IRremoteIDF:
     component_hash: 16bc7e03ea711fa7118d85803c76d314f0fee78f160f610c337439ac1ecbba68
     dependencies:

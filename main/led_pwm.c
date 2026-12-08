@@ -577,6 +577,7 @@ static void fan_led_task(void* arg)
 {
 	uint32_t cnt=0;
 	uint8_t heart_stat=0;
+	uint8_t sig_count=0;		// PLC signature counter, one count per 50 ms loop pass
 	uint8_t identify_cn = 0;
 	uint8_t identify_count = 0;
 	static uint8 last_comm_display; // 0 - tx 1 - rx
@@ -618,7 +619,31 @@ static void fan_led_task(void* arg)
     	}
     	else
     	{
-        	heart_stat++;
+			heart_stat++;
+			/* Temco PLC signature. The normal heartbeat is left exactly as it
+			 * always was, so the box still looks like a stock T3 at a glance.
+			 * Every 8 s (160 loop passes of 50 ms) the same heartbeat LED adds
+			 * four quick blips, then returns to the slow beat. A technician in
+			 * front of the panel can then tell a hub that runs the PLC image
+			 * from one that runs the stock application, with no laptop, cable
+			 * or login. The 60 ms on/off is four times faster than the 250 ms
+			 * beat, so the group reads as a distinct burst.
+			 */
+			sig_count++;
+			if(sig_count >= 160)
+			{
+				sig_count = 0;
+				heart_stat = 0;
+				for(int b = 0; b < 4; b++)
+				{
+					gpio_set_level(LED_HEART_BEAT, 1);
+					vTaskDelay(60 / portTICK_PERIOD_MS);
+					gpio_set_level(LED_HEART_BEAT, 0);
+					vTaskDelay(60 / portTICK_PERIOD_MS);
+				}
+				gpio_set_level(LED_HEART_BEAT, 0);
+				vTaskDelay(400 / portTICK_PERIOD_MS);
+			}
 			if(heart_stat==5)
 			{
 				//heart_stat = 0;
@@ -775,6 +800,42 @@ void led_init(void)
 	//disable pull-up mode
 	io_conf.pull_up_en = 0;
 	//configure GPIO with the given settings
+	gpio_config(&io_conf);
+
+	xTaskCreate(fan_led_task, "fan_led_task", 2048, NULL, 1, NULL);
+}
+
+/* Hub-only heartbeat starter. led_init() also configures the fan-module LED
+ * pins (GPIO4/18/19/22), which collide with hub peripherals: GPIO18 is the
+ * A7608 modem RX and GPIO4 is SIM1 detect. The hub owns only the heartbeat LED
+ * on GPIO23, so configure just that pin and start the same signature task.
+ * In normal operation fan_led_task drives only LED_HEART_BEAT. */
+void hub_heartbeat_start(void)
+{
+	gpio_config_t io_conf;
+	io_conf.intr_type = GPIO_INTR_DISABLE;
+	io_conf.mode = GPIO_MODE_OUTPUT;
+	io_conf.pin_bit_mask = LED_HEART_BEAT_SEL;
+	io_conf.pull_down_en = 0;
+	io_conf.pull_up_en = 0;
+	gpio_config(&io_conf);
+
+	xTaskCreate(fan_led_task, "fan_led_task", 2048, NULL, 1, NULL);
+}
+
+/* Hub-only heartbeat starter. led_init() configures the fan-module LED pins
+ * (GPIO4/18/19/22), which collide with hub peripherals: GPIO18 is the A7608
+ * modem RX and GPIO4 is SIM1 detect. The hub owns only the heartbeat LED on
+ * GPIO23, so configure just that pin and start the same signature task.
+ * In normal operation fan_led_task drives only LED_HEART_BEAT. */
+void hub_heartbeat_start(void)
+{
+	gpio_config_t io_conf;
+	io_conf.intr_type = GPIO_INTR_DISABLE;
+	io_conf.mode = GPIO_MODE_OUTPUT;
+	io_conf.pin_bit_mask = LED_HEART_BEAT_SEL;
+	io_conf.pull_down_en = 0;
+	io_conf.pull_up_en = 0;
 	gpio_config(&io_conf);
 
 	xTaskCreate(fan_led_task, "fan_led_task", 2048, NULL, 1, NULL);

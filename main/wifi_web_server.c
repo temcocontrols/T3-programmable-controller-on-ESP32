@@ -36,10 +36,12 @@ static const char INDEX_HTML[] =
 "input,select{width:100%;padding:10px;margin-top:4px;background:#2a2a2a;border:1px solid #444;color:#fff;border-radius:5px;box-sizing:border-box}"
 "button{width:100%;padding:10px;margin-top:15px;background:#38bdf8;border:none;color:#000;font-weight:bold;border-radius:5px;cursor:pointer}"
 "button.scan{background:#444;color:#fff;margin-top:5px}"
+"a.dash{display:block;width:100%;padding:10px;margin-top:12px;background:#0e2a3a;border:1px solid #38bdf8;color:#7dd3fc;font-weight:bold;border-radius:5px;text-decoration:none;text-align:center;box-sizing:border-box}"
 "#status{margin-top:10px;font-size:13px;text-align:center;color:#4ade80}"
 "</style></head><body>"
 "<div class='box'>"
 "<h3>T3 Wi-Fi Setup</h3>"
+"<a class='dash' href='/hub'>Open Hub Dashboard</a>"
 "<button class='scan' onclick='scan()'>Scan Wi-Fi</button>"
 "<label>Available Networks</label>"
 "<select id='net' onchange='document.getElementById(\"ssid\").value=this.value'><option value=''>-- Select Network --</option></select>"
@@ -306,7 +308,7 @@ static esp_err_t status_get_handler(httpd_req_t *req)
 
     snprintf(buf, sizeof(buf),
              "{\"ip\":\"%s\",\"id\":%u,\"product\":%u,\"hw\":%u,\"mini_type\":%u,"
-             "\"ver\":\"%s\",\"app\":\"%s\",\"ui\":\"/hub\"}",
+             "\"ver\":\"%s\",\"app\":\"%s\",\"sig\":\"plc-4blip\",\"ui\":\"/hub\"}",
              ip,
              (unsigned)Modbus.address,
              (unsigned)Modbus.product_model,

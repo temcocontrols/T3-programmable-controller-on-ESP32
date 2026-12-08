@@ -6,3 +6,9 @@ build
 /managed_components
 managed_components/
 /.vs/
+
+# hub flash workbench: vendor tool, transcripts, scratch probes
+/tools/hub-flash/vendor/
+/tools/hub-flash/logs/
+/scratch/
+*.pcap
