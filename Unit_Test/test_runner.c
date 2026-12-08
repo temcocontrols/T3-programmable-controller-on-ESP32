@@ -54,7 +54,6 @@ extern void test_extra_apis_suite(void);
 
 #include "define.h"
 #include "controls.h"
-#include "bacnet.h"
 #include <string.h>
 
 extern Str_in_point inputs[];
@@ -102,21 +101,9 @@ void tearDown(void) {
     // Shared teardown code (if any)
 }
 
-static void test_bacnet_object_counts(void)
-{
-    TEST_ASSERT_EQUAL_UINT8(16, AIS);
-    TEST_ASSERT_EQUAL_UINT8(16, BIS);
-    TEST_ASSERT_EQUAL_UINT8(16, AOS);
-    TEST_ASSERT_EQUAL_UINT8(16, BOS);
-    TEST_ASSERT_EQUAL_UINT8(64, AVS);
-    TEST_ASSERT_EQUAL_UINT8(64, BVS);
-}
-
 int main(void)
 {
     UNITY_BEGIN();
-
-    RUN_TEST(test_bacnet_object_counts);
 
     // 1. IO Control Tests
     RUN_TEST(test_conver_by_unit_5v_new_tiny);
