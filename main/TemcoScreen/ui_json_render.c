@@ -411,18 +411,47 @@ static lv_align_t parse_align(const char *s)
     return LV_ALIGN_CENTER;
 }
 
+static const lv_font_t *font_from_size(int n)
+{
+    switch (n) {
+    case 10: return &lv_font_montserrat_10;
+    case 12: return &lv_font_montserrat_12;
+    case 14: return &lv_font_montserrat_14;
+    case 16: return &lv_font_montserrat_16;
+    case 18: return &lv_font_montserrat_18;
+    case 20: return &lv_font_montserrat_20;
+    case 30: return &lv_font_montserrat_30;
+    case 36: return &lv_font_montserrat_36;
+    case 40: return &lv_font_montserrat_40;
+    default: return NULL;
+    }
+}
+
 static const lv_font_t *parse_font(const char *s)
 {
-    if (!s) return NULL;
-    if (!strcmp(s, "Arial80") || !strcmp(s, "ui_font_Arial80")) return &ui_font_Arial80;
-    if (!strcmp(s, "lv_font_montserrat_10")) return &lv_font_montserrat_10;
-    if (!strcmp(s, "lv_font_montserrat_12")) return &lv_font_montserrat_12;
-    if (!strcmp(s, "lv_font_montserrat_14")) return &lv_font_montserrat_14;
-    if (!strcmp(s, "lv_font_montserrat_16")) return &lv_font_montserrat_16;
-    if (!strcmp(s, "lv_font_montserrat_18")) return &lv_font_montserrat_18;
-    if (!strcmp(s, "lv_font_montserrat_30")) return &lv_font_montserrat_30;
-    if (!strcmp(s, "lv_font_montserrat_36")) return &lv_font_montserrat_36;
-    if (!strcmp(s, "lv_font_montserrat_40")) return &lv_font_montserrat_40;
+    if (!s || !s[0]) return NULL;
+    if (!strcmp(s, "Arial80") || !strcmp(s, "ui_font_Arial80") || !strcmp(s, "ARIAL80")) {
+        return &ui_font_Arial80;
+    }
+    const char *p = s;
+    while (*p && (*p < '0' || *p > '9')) p++;
+    if (*p) {
+        const lv_font_t *f = font_from_size(atoi(p));
+        if (f) return f;
+    }
+    return NULL;
+}
+
+static const lv_font_t *font_from_json(const cJSON *v)
+{
+    if (!v) return NULL;
+    if (cJSON_IsString(v)) return parse_font(v->valuestring);
+    if (cJSON_IsNumber(v)) return font_from_size(v->valueint);
+    if (cJSON_IsArray(v) && cJSON_GetArraySize(v) > 0) {
+        const lv_font_t *f = font_from_json(cJSON_GetArrayItem(v, 0));
+        if (f) return f;
+        if (cJSON_GetArraySize(v) > 1) return font_from_json(cJSON_GetArrayItem(v, 1));
+    }
     return NULL;
 }
 
@@ -805,9 +834,15 @@ static void apply_style_props(lv_obj_t *o, const cJSON *def, lv_style_selector_t
     if ((n = jint(def, "pad_column", -1)) >= 0) lv_obj_set_style_pad_column(o, n, sel);
     if ((c = jstr(def, "text_color"))) lv_obj_set_style_text_color(o, parse_color(c), sel);
     if ((n = jint(def, "text_opa", -1)) >= 0) lv_obj_set_style_text_opa(o, (lv_opa_t)n, sel);
-    if ((c = jstr(def, "text_font"))) {
-        const lv_font_t *f = parse_font(c);
-        if (f) lv_obj_set_style_text_font(o, f, sel);
+    {
+        const cJSON *tf = cJSON_GetObjectItem(def, "text_font");
+        if (!tf) tf = cJSON_GetObjectItem(def, "font");
+        if (!tf) tf = cJSON_GetObjectItem(def, "text_size");
+        if (tf) {
+            const lv_font_t *f = font_from_json(tf);
+            if (f) lv_obj_set_style_text_font(o, f, sel);
+            else ESP_LOGW(TAG, "unknown text_font on widget");
+        }
     }
     if ((c = jstr(def, "text_align"))) {
         lv_text_align_t a = LV_TEXT_ALIGN_AUTO;
@@ -1418,7 +1453,10 @@ static void bind_events(lv_obj_t *o, const cJSON *w, bool bridged)
              * when it is first built (a cached splash screen must still advance) */
             code = LV_EVENT_SCREEN_LOADED;
         } else if (!strcmp(when, "READY")) {
-            at_build = true;
+            code = LV_EVENT_READY;
+        } else if (!strcmp(when, "CANCEL")) {
+            /* keyboard OK/Close: JSON flag_modify hide; also keyboard_done_cb */
+            code = LV_EVENT_CANCEL;
         } else {
             ESP_LOGW(TAG, "event %s on %s ignored", when, w->string ? w->string : "?");
             continue;
@@ -1516,7 +1554,16 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
         if (jbool(w, "hidden")) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
 
         apply_geometry(o, w, false);
-        apply_style(o, cJSON_GetObjectItem(w, "style"));
+        {
+            const cJSON *st = cJSON_GetObjectItem(w, "style");
+            if (!st) {
+                const cJSON *ls = cJSON_GetObjectItem(w, "localStyles");
+                if (cJSON_IsObject(ls)) st = cJSON_GetObjectItem(ls, "definition");
+            }
+            apply_style(o, st);
+            /* hub/export may put text_font on the widget itself, not in style */
+            apply_style_props(o, w, LV_PART_MAIN | LV_STATE_DEFAULT);
+        }
         inherit_flags(o, w->string);
         apply_flex(o, w);
 
@@ -1859,13 +1906,21 @@ static void apply_dirty(void)
         ESP_LOGI(TAG, "invalidated cached screen %s", names[i]);
     }
 
+    /* Dropping one screen must not unbind the other fourteen: restore-all
+     * pointed ui_WifiEnSw etc. at the compiled originals (NULL in JSON-only
+     * firmware) and the next Wi-Fi refresh hung in lv_obj_add_state. */
+    ui_json_bind_prune_invalid();
+    {
+        int w = 0;
+        for (int i = 0; i < s_named_count; i++) {
+            if (s_named[i].obj && lv_obj_is_valid(s_named[i].obj)) {
+                s_named[w++] = s_named[i];
+            }
+        }
+        s_named_count = w;
+    }
+
     if (rebuild_current && s_active) {
-        s_named_count = 0;
-        s_keyboard_count = 0;
-        s_kb_target_count = 0;
-        s_content_n = 0;
-        s_kbd_n = 0;
-        ui_json_bind_restore();
         lv_obj_t *scr = get_screen(current);
         if (scr) {
             lv_screen_load(scr);
@@ -1877,6 +1932,8 @@ static void apply_dirty(void)
         } else {
             ESP_LOGE(TAG, "failed to rebuild %s", current);
         }
+    } else {
+        ESP_LOGI(TAG, "updated %d screen(s) in flash (not the one on LCD — open that screen or reboot to see it)", n);
     }
     if (blank && lv_obj_is_valid(blank) && lv_screen_active() != blank) {
         lv_obj_delete(blank);

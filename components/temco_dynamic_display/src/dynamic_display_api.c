@@ -636,21 +636,24 @@ static esp_err_t screen_patch_handler(httpd_req_t *req)
                     char *next_token = strtok(NULL, ".");
                     if (next_token == NULL)
                     {
-                        // Found leaf key
+                        /* Label2 has no style block in factory JSON — create
+                         * the leaf instead of rejecting the font-size PATCH. */
                         cJSON *existing = cJSON_GetObjectItem(curr, last_token);
-                        if (!existing)
-                        {
-                            ESP_LOGW(TAG, "PATCH path not found: %s",
-                                    path_obj->valuestring);
-                            rejected++;
-                            break;
-                        }
-                        if (!cJSON_ReplaceItemInObject(
-                                curr,
-                                last_token,
-                                cJSON_Duplicate(val_obj, true)))
-                        {
-                            ESP_LOGW(TAG, "Failed to replace: %s",
+                        if (existing) {
+                            if (!cJSON_ReplaceItemInObject(
+                                    curr,
+                                    last_token,
+                                    cJSON_Duplicate(val_obj, true)))
+                            {
+                                ESP_LOGW(TAG, "Failed to replace: %s",
+                                        path_obj->valuestring);
+                                rejected++;
+                                break;
+                            }
+                        } else if (!cJSON_AddItemToObject(
+                                       curr, last_token,
+                                       cJSON_Duplicate(val_obj, true))) {
+                            ESP_LOGW(TAG, "Failed to add: %s",
                                     path_obj->valuestring);
                             rejected++;
                             break;
@@ -659,11 +662,18 @@ static esp_err_t screen_patch_handler(httpd_req_t *req)
                         break;
                     }
 
-                    // Intermediate object
+                    /* Intermediate object — create missing style/MAIN/DEFAULT */
                     cJSON *child = cJSON_GetObjectItem(curr, last_token);
 
-                    if (!child || !cJSON_IsObject(child))
-                    {
+                    if (!child) {
+                        child = cJSON_CreateObject();
+                        if (!child || !cJSON_AddItemToObject(curr, last_token, child)) {
+                            ESP_LOGW(TAG, "PATCH path not found: %s",
+                                    path_obj->valuestring);
+                            rejected++;
+                            break;
+                        }
+                    } else if (!cJSON_IsObject(child)) {
                         ESP_LOGW(TAG,
                                 "PATCH path not found: %s",
                                 path_obj->valuestring);

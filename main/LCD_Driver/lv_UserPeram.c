@@ -852,13 +852,16 @@ static void lv_refresh_WifiConfig_Data(void)
 {
     if(isScreenChanged == true)
     {
-        if(SSID_Info.MANUEL_EN == 1)
+        if(UI_OBJ_READY(ui_WifiEnSw))
         {
-            lv_obj_add_state(ui_WifiEnSw, LV_STATE_CHECKED);
-        }
-        else
-        {
-            lv_obj_clear_state(ui_WifiEnSw, LV_STATE_CHECKED);
+            if(SSID_Info.MANUEL_EN == 1)
+            {
+                lv_obj_add_state(ui_WifiEnSw, LV_STATE_CHECKED);
+            }
+            else
+            {
+                lv_obj_clear_state(ui_WifiEnSw, LV_STATE_CHECKED);
+            }
         }
 
         if(UI_OBJ_READY(ui_PasswordText))
@@ -2457,7 +2460,8 @@ void Event_Cb_SetSetpointValue(lv_event_t * e)
  */
 void Event_Cb_WifiEn(lv_event_t * e)
 {
-    uint8_t enabled = lv_obj_has_state(ui_WifiEnSw, LV_STATE_CHECKED) ? 1 : 0;
+    uint8_t enabled = (UI_OBJ_READY(ui_WifiEnSw) &&
+                       lv_obj_has_state(ui_WifiEnSw, LV_STATE_CHECKED)) ? 1 : 0;
 
     (void)e;
     ESP_LOGI(TAG, "WiFi Enable Switch %s", enabled ? "on" : "off");
