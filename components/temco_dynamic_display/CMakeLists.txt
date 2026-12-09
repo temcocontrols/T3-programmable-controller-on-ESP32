@@ -14,6 +14,7 @@ idf_component_register(
         json
         nvs_flash
         mbedtls
+        freertos
     EMBED_TXTFILES
         "DefaultScreens/start_up_screen.json"
         "DefaultScreens/home_screen.json"

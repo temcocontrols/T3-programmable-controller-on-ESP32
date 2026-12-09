@@ -940,7 +940,9 @@ void dynamic_display_task(void *pvParameters)
 
             ESP_LOGI(TAG, "Dynamic Display REST Server initialized successfully");
 
-            /* only now pay the cost of validating/creating the embedded defaults */
+            /* LCD already seeds before the JSON renderer starts. This call is a
+             * fallback if that has not finished; screen_store serializes it so
+             * the two tasks cannot both rewrite the same SPIFFS file. */
             screen_store_seed_defaults();
         }
     }

@@ -8,6 +8,8 @@
 
 #include "esp_log.h"
 #include "esp_spiffs.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "screen_flash_store.h"
 #include "screen_transaction.h"
 
@@ -20,27 +22,66 @@
  * Screens and images now live inside a slot directory (/spiffs/A/... or
  * /spiffs/B/...) chosen by the commit record, so a deploy can be staged into
  * the inactive slot and activated with a single record write.
+ *
+ * Paths are filled into the caller's buffer: a shared static path was racy
+ * when the LCD seeder and the REST seeder ran at the same time.
  */
-static const char *screens_dir(void)
+static void fill_screens_dir(char *buf, size_t n)
 {
-    static char buf[40];
-    snprintf(buf, sizeof(buf), "%s/%s/screens", MOUNT_PATH, screen_txn_active_slot());
-    return buf;
+    snprintf(buf, n, "%s/%s/screens", MOUNT_PATH, screen_txn_active_slot());
 }
 
-static const char *images_dir(void)
+static void fill_images_dir(char *buf, size_t n)
 {
-    static char buf[40];
-    snprintf(buf, sizeof(buf), "%s/%s/images", MOUNT_PATH, screen_txn_active_slot());
-    return buf;
+    snprintf(buf, n, "%s/%s/images", MOUNT_PATH, screen_txn_active_slot());
 }
 
-#define SCREENS_DIR screens_dir()
-#define IMAGES_DIR images_dir()
+static void fill_screen_file(char *buf, size_t n, const char *name)
+{
+    snprintf(buf, n, "%s/%s/screens/%s.json", MOUNT_PATH, screen_txn_active_slot(), name);
+}
+
+static void fill_image_file(char *buf, size_t n, const char *name)
+{
+    snprintf(buf, n, "%s/%s/images/%s.json", MOUNT_PATH, screen_txn_active_slot(), name);
+}
+
 #define WRITE_CHUNK_SIZE 4096
 #define SPIFFS_WRITE_OVERHEAD 1024
 
 static bool s_is_mounted = false;
+static SemaphoreHandle_t s_store_mu;
+static portMUX_TYPE s_mu_init = portMUX_INITIALIZER_UNLOCKED;
+
+static void store_lock(void)
+{
+    if (!s_store_mu) {
+        SemaphoreHandle_t created = xSemaphoreCreateMutex();
+        portENTER_CRITICAL(&s_mu_init);
+        if (!s_store_mu) {
+            s_store_mu = created;
+            created = NULL;
+        }
+        portEXIT_CRITICAL(&s_mu_init);
+        if (created) {
+            vSemaphoreDelete(created);
+        }
+    }
+    if (!s_store_mu) {
+        return;
+    }
+    if (xSemaphoreTake(s_store_mu, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "Waiting for other screen-store writer");
+        xSemaphoreTake(s_store_mu, portMAX_DELAY);
+    }
+}
+
+static void store_unlock(void)
+{
+    if (s_store_mu) {
+        xSemaphoreGive(s_store_mu);
+    }
+}
 
 static const esp_vfs_spiffs_conf_t s_spiffs_conf = {
     .base_path = MOUNT_PATH,
@@ -387,12 +428,16 @@ static void recover_pending_writes_in(const char *dir)
 
 static void ensure_directories_exist(void)
 {
+    char screens[48];
+    char images[48];
     struct stat st;
-    if (stat(SCREENS_DIR, &st) != 0) {
-        mkdir(SCREENS_DIR, 0755);
+    fill_screens_dir(screens, sizeof(screens));
+    fill_images_dir(images, sizeof(images));
+    if (stat(screens, &st) != 0) {
+        mkdir(screens, 0755);
     }
-    if (stat(IMAGES_DIR, &st) != 0) {
-        mkdir(IMAGES_DIR, 0755);
+    if (stat(images, &st) != 0) {
+        mkdir(images, 0755);
     }
 }
 
@@ -422,7 +467,7 @@ static esp_err_t seed_default_screens_if_empty(void)
 
     for (size_t i = 0; i < DEFAULT_SCREENS_COUNT; i++) {
         char path[128];
-        snprintf(path, sizeof(path), "%s/%s.json", SCREENS_DIR, DEFAULT_SCREENS[i].name);
+        fill_screen_file(path, sizeof(path), DEFAULT_SCREENS[i].name);
         size_t len = embedded_text_len(DEFAULT_SCREENS[i].start, DEFAULT_SCREENS[i].end);
         bool write = !file_looks_complete(path);
         if (!write && refresh_factory && !file_size_matches(path, len)) {
@@ -440,7 +485,7 @@ static esp_err_t seed_default_screens_if_empty(void)
 
     for (size_t i = 0; i < DEFAULT_IMAGES_COUNT; i++) {
         char path[128];
-        snprintf(path, sizeof(path), "%s/%s.json", IMAGES_DIR, DEFAULT_IMAGES[i].name);
+        fill_image_file(path, sizeof(path), DEFAULT_IMAGES[i].name);
 
         if (!file_looks_complete(path)) {
             ESP_LOGI(TAG, "Seeding default image: %s", DEFAULT_IMAGES[i].name);
@@ -486,12 +531,17 @@ static size_t count_default_files_present(const default_resource_entry_t *entrie
 
 esp_err_t screen_store_mount(void)
 {
-    if (s_is_mounted) return ESP_OK;
+    store_lock();
+    if (s_is_mounted) {
+        store_unlock();
+        return ESP_OK;
+    }
 
     ESP_LOGI(TAG, "Initializing SPIFFS partition screen_data");
 
     esp_err_t ret = mount_spiffs();
     if (ret != ESP_OK) {
+        store_unlock();
         return ret;
     }
 
@@ -499,20 +549,30 @@ esp_err_t screen_store_mount(void)
     esp_err_t txn_err = screen_txn_init();
     if (txn_err != ESP_OK) {
         ESP_LOGE(TAG, "Screen transaction store failed to initialise (%s)", esp_err_to_name(txn_err));
+        store_unlock();
         return txn_err;
     }
-    recover_pending_writes_in(SCREENS_DIR);
-    recover_pending_writes_in(IMAGES_DIR);
+    char screens[48];
+    char images[48];
+    fill_screens_dir(screens, sizeof(screens));
+    fill_images_dir(images, sizeof(images));
+    recover_pending_writes_in(screens);
+    recover_pending_writes_in(images);
+    store_unlock();
     return ESP_OK;
 }
 
 /* Validating ~40 embedded files takes several seconds; callers that must stay
- * responsive (the REST server) mount first and seed afterwards. */
+ * responsive (the REST server) mount first and seed afterwards.
+ * LCD and REST both call this at boot: the mutex makes the second caller wait
+ * and then only fill any files the first pass left missing. */
 esp_err_t screen_store_seed_defaults(void)
 {
     if (!s_is_mounted) return ESP_ERR_INVALID_STATE;
+    store_lock();
     seed_default_screens_if_empty();
     log_spiffs_usage("after seed");
+    store_unlock();
     return ESP_OK;
 }
 
@@ -535,10 +595,12 @@ esp_err_t screen_store_get_screen(const char *name, char **out_buf, size_t *out_
     if (!s_is_mounted || !name || !out_buf) return ESP_ERR_INVALID_ARG;
 
     char path[128];
-    snprintf(path, sizeof(path), "%s/%s.json", SCREENS_DIR, name);
+    fill_screen_file(path, sizeof(path), name);
 
+    store_lock();
     FILE *f = fopen(path, "rb");
     if (!f) {
+        store_unlock();
         ESP_LOGW(TAG, "Screen not found: %s", path);
         return ESP_ERR_NOT_FOUND;
     }
@@ -549,6 +611,7 @@ esp_err_t screen_store_get_screen(const char *name, char **out_buf, size_t *out_
 
     if (sz <= 0) {
         fclose(f);
+        store_unlock();
         ESP_LOGW(TAG, "Screen file empty or truncated: %s", path);
         return ESP_ERR_INVALID_SIZE;
     }
@@ -556,11 +619,13 @@ esp_err_t screen_store_get_screen(const char *name, char **out_buf, size_t *out_
     char *buf = (char *)malloc(sz + 1);
     if (!buf) {
         fclose(f);
+        store_unlock();
         return ESP_ERR_NO_MEM;
     }
 
     size_t read_bytes = fread(buf, 1, sz, f);
     fclose(f);
+    store_unlock();
 
     buf[read_bytes] = '\0';
     *out_buf = buf;
@@ -573,14 +638,15 @@ esp_err_t screen_store_save_screen(const char *name, const char *json_data, size
 {
     if (!s_is_mounted || !name || !json_data) return ESP_ERR_INVALID_ARG;
 
-    ensure_directories_exist();
-
     if (len == 0) len = strlen(json_data);
 
     char path[128];
-    snprintf(path, sizeof(path), "%s/%s.json", SCREENS_DIR, name);
+    fill_screen_file(path, sizeof(path), name);
 
+    store_lock();
+    ensure_directories_exist();
     esp_err_t err = write_file_replace(path, json_data, len);
+    store_unlock();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to write complete screen data: %s (%u bytes) err=%s",
                  name, (unsigned)len, esp_err_to_name(err));
@@ -588,6 +654,11 @@ esp_err_t screen_store_save_screen(const char *name, const char *json_data, size
     }
 
     ESP_LOGI(TAG, "Saved screen to flash: %s (%u bytes)", name, (unsigned)len);
+    esp_err_t rev_err = screen_txn_note_customized();
+    if (rev_err != ESP_OK) {
+        ESP_LOGW(TAG, "Saved %s but could not mark slot customized (%s); reboot may restore factory JSON",
+                 name, esp_err_to_name(rev_err));
+    }
     return ESP_OK;
 }
 
@@ -596,9 +667,12 @@ esp_err_t screen_store_delete_screen(const char *name)
     if (!s_is_mounted || !name) return ESP_ERR_INVALID_ARG;
 
     char path[128];
-    snprintf(path, sizeof(path), "%s/%s.json", SCREENS_DIR, name);
+    fill_screen_file(path, sizeof(path), name);
 
-    if (remove(path) == 0) {
+    store_lock();
+    int rc = remove(path);
+    store_unlock();
+    if (rc == 0) {
         ESP_LOGI(TAG, "Deleted screen: %s", name);
         return ESP_OK;
     }
@@ -610,9 +684,14 @@ esp_err_t screen_store_list_screens(char names[][64], size_t max_count, size_t *
 {
     if (!s_is_mounted || !names || !out_count) return ESP_ERR_INVALID_ARG;
 
+    char screens[48];
+    fill_screens_dir(screens, sizeof(screens));
+
+    store_lock();
     size_t count = 0;
-    DIR *dir = opendir(SCREENS_DIR);
+    DIR *dir = opendir(screens);
     if (!dir) {
+        store_unlock();
         *out_count = 0;
         return ESP_OK;
     }
@@ -634,6 +713,7 @@ esp_err_t screen_store_list_screens(char names[][64], size_t max_count, size_t *
     closedir(dir);
 
     *out_count = count;
+    store_unlock();
     return ESP_OK;
 }
 
@@ -641,13 +721,14 @@ esp_err_t screen_store_save_image(const char *name, const char *json_payload)
 {
     if (!s_is_mounted || !name || !json_payload) return ESP_ERR_INVALID_ARG;
 
-    ensure_directories_exist();
-
     char path[128];
-    snprintf(path, sizeof(path), "%s/%s.json", IMAGES_DIR, name);
-
+    fill_image_file(path, sizeof(path), name);
     size_t len = strlen(json_payload);
+
+    store_lock();
+    ensure_directories_exist();
     esp_err_t err = write_file_replace(path, json_payload, len);
+    store_unlock();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to write complete image data: %s (%u bytes) err=%s",
                  name, (unsigned)len, esp_err_to_name(err));
@@ -663,10 +744,12 @@ esp_err_t screen_store_get_image(const char *name, char **out_buf, size_t *out_s
     if (!s_is_mounted || !name || !out_buf) return ESP_ERR_INVALID_ARG;
 
     char path[128];
-    snprintf(path, sizeof(path), "%s/%s.json", IMAGES_DIR, name);
+    fill_image_file(path, sizeof(path), name);
 
+    store_lock();
     FILE *f = fopen(path, "rb");
     if (!f) {
+        store_unlock();
         return ESP_ERR_NOT_FOUND;
     }
 
@@ -676,17 +759,20 @@ esp_err_t screen_store_get_image(const char *name, char **out_buf, size_t *out_s
 
     if (sz <= 0) {
         fclose(f);
+        store_unlock();
         return ESP_ERR_INVALID_SIZE;
     }
 
     char *buf = (char *)malloc(sz + 1);
     if (!buf) {
         fclose(f);
+        store_unlock();
         return ESP_ERR_NO_MEM;
     }
 
     size_t read_bytes = fread(buf, 1, sz, f);
     fclose(f);
+    store_unlock();
 
     buf[read_bytes] = '\0';
     *out_buf = buf;
@@ -700,9 +786,12 @@ esp_err_t screen_store_delete_image(const char *name)
     if (!s_is_mounted || !name) return ESP_ERR_INVALID_ARG;
 
     char path[128];
-    snprintf(path, sizeof(path), "%s/%s.json", IMAGES_DIR, name);
+    fill_image_file(path, sizeof(path), name);
 
-    if (remove(path) == 0) {
+    store_lock();
+    int rc = remove(path);
+    store_unlock();
+    if (rc == 0) {
         ESP_LOGI(TAG, "Deleted image: %s", name);
         return ESP_OK;
     }
@@ -714,9 +803,14 @@ esp_err_t screen_store_list_images(char names[][64], size_t max_count, size_t *o
 {
     if (!s_is_mounted || !names || !out_count) return ESP_ERR_INVALID_ARG;
 
+    char images[48];
+    fill_images_dir(images, sizeof(images));
+
+    store_lock();
     size_t count = 0;
-    DIR *dir = opendir(IMAGES_DIR);
+    DIR *dir = opendir(images);
     if (!dir) {
+        store_unlock();
         *out_count = 0;
         return ESP_OK;
     }
@@ -738,6 +832,7 @@ esp_err_t screen_store_list_images(char names[][64], size_t max_count, size_t *o
     closedir(dir);
 
     *out_count = count;
+    store_unlock();
     return ESP_OK;
 }
 
@@ -747,6 +842,7 @@ esp_err_t screen_store_reset_to_defaults(void)
         return ESP_ERR_INVALID_STATE;
     }
 
+    store_lock();
     ESP_LOGW(TAG, "Formatting SPIFFS and restoring factory defaults");
     log_spiffs_usage("before reset");
 
@@ -763,11 +859,13 @@ esp_err_t screen_store_reset_to_defaults(void)
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "SPIFFS format failed: %s", esp_err_to_name(err));
         mount_spiffs();
+        store_unlock();
         return err;
     }
 
     err = mount_spiffs();
     if (err != ESP_OK) {
+        store_unlock();
         return err;
     }
 
@@ -780,13 +878,18 @@ esp_err_t screen_store_reset_to_defaults(void)
 
     seed_default_screens_if_empty();
 
-    size_t screens_ok = count_default_files_present(DEFAULT_SCREENS, DEFAULT_SCREENS_COUNT, SCREENS_DIR);
-    size_t images_ok = count_default_files_present(DEFAULT_IMAGES, DEFAULT_IMAGES_COUNT, IMAGES_DIR);
+    char screens[48];
+    char images[48];
+    fill_screens_dir(screens, sizeof(screens));
+    fill_images_dir(images, sizeof(images));
+    size_t screens_ok = count_default_files_present(DEFAULT_SCREENS, DEFAULT_SCREENS_COUNT, screens);
+    size_t images_ok = count_default_files_present(DEFAULT_IMAGES, DEFAULT_IMAGES_COUNT, images);
 
     log_spiffs_usage("after reset");
     ESP_LOGI(TAG, "Restored %u/%u default screens and %u/%u default images",
              (unsigned)screens_ok, (unsigned)DEFAULT_SCREENS_COUNT,
              (unsigned)images_ok, (unsigned)DEFAULT_IMAGES_COUNT);
 
+    store_unlock();
     return (screens_ok == DEFAULT_SCREENS_COUNT && images_ok == DEFAULT_IMAGES_COUNT) ? ESP_OK : ESP_FAIL;
 }
