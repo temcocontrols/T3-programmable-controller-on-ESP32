@@ -3,7 +3,7 @@
  *
  * Screens are read from the active slot of the "screen_data" SPIFFS partition
  * and turned into LVGL objects. Supported today:
- *   - screen background
+ *   - screen background (`bg_color`, optional `bg_image`; factory wallpaper is `"background"`)
  *   - panel / container (bg, border, radius, padding, gradients, shadows)
  *   - label (text, font, alignment, colour)
  *   - image / imagebutton (PNG from images/<name>.json, base64)
@@ -339,6 +339,9 @@ static bool json_mode_wanted(void)
     return screen_txn_is_ready();
 }
 static volatile bool s_reload;
+#define DIRTY_MAX 16
+static char s_dirty[DIRTY_MAX][40];
+static int s_dirty_n;
 static char s_goto[40];
 static volatile bool s_goto_req;
 static char s_current[40];
@@ -526,6 +529,10 @@ static void set_current(const char *n)
 static lv_image_dsc_t *get_image(const char *name)
 {
     if (!name || !name[0]) return NULL;
+    /* Factory wallpaper lives in the firmware binary, not SPIFFS. */
+    if (!strcmp(name, "background") || !strcmp(name, "ui_img_background")) {
+        return (lv_image_dsc_t *)&ui_img_background;
+    }
     for (int i = 0; i < s_image_count; i++) {
         if (!strcmp(s_images[i].name, name)) return &s_images[i].dsc;
     }
@@ -771,6 +778,17 @@ static void apply_style_props(lv_obj_t *o, const cJSON *def, lv_style_selector_t
 
     if ((c = jstr(def, "bg_color"))) lv_obj_set_style_bg_color(o, parse_color(c), sel);
     if ((n = jint(def, "bg_opa", -1)) >= 0) lv_obj_set_style_bg_opa(o, (lv_opa_t)n, sel);
+    c = jstr(def, "bg_img_src");
+    if (!c) c = jstr(def, "bg_image_src");
+    if (c) {
+        lv_image_dsc_t *img = get_image(c);
+        if (img) lv_obj_set_style_bg_image_src(o, img, sel);
+    }
+    if ((n = jint(def, "bg_image_opa", -1)) >= 0) {
+        lv_obj_set_style_bg_image_opa(o, (lv_opa_t)n, sel);
+    } else if ((n = jint(def, "bg_img_opa", -1)) >= 0) {
+        lv_obj_set_style_bg_image_opa(o, (lv_opa_t)n, sel);
+    }
     if ((n = jint(def, "opa", -1)) >= 0) lv_obj_set_style_opa(o, (lv_opa_t)n, sel);
     if ((n = jint(def, "radius", -1)) >= 0) lv_obj_set_style_radius(o, n, sel);
     if ((n = jint(def, "border_width", -1)) >= 0) lv_obj_set_style_border_width(o, n, sel);
@@ -1644,9 +1662,21 @@ static lv_obj_t *build_screen(const char *name)
         lv_obj_set_style_bg_color(scr, parse_color(bg), LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
     }
-    /* the compiled screens paint the shared Temco background image */
-    lv_obj_set_style_bg_image_src(scr, &ui_img_background, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_image_opa(scr, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
+    /* bg_image present and non-empty: that bitmap (factory name is "background").
+     * bg_image "": colour only. Field omitted: legacy compiled wallpaper. */
+    const cJSON *bg_image_item = cJSON_GetObjectItem(root, "bg_image");
+    if (cJSON_IsString(bg_image_item)) {
+        if (bg_image_item->valuestring && bg_image_item->valuestring[0]) {
+            lv_image_dsc_t *img = get_image(bg_image_item->valuestring);
+            if (img) {
+                lv_obj_set_style_bg_image_src(scr, img, LV_PART_MAIN | LV_STATE_DEFAULT);
+                lv_obj_set_style_bg_image_opa(scr, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
+            }
+        }
+    } else {
+        lv_obj_set_style_bg_image_src(scr, &ui_img_background, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_bg_image_opa(scr, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
+    }
 
     const cJSON *widgets = cJSON_GetObjectItem(root, "widgets");
     collect_targets(root);
@@ -1741,6 +1771,116 @@ static void delete_screens(void)
         s_screens[i].scr = NULL;
     }
     s_screen_count = 0;
+}
+
+static int find_cached(const char *name)
+{
+    for (int i = 0; i < s_screen_count; i++) {
+        if (!strcmp(s_screens[i].name, name)) return i;
+    }
+    return -1;
+}
+
+static void drop_cached_index(int i)
+{
+    if (i < 0 || i >= s_screen_count) return;
+    if (s_screens[i].scr && lv_obj_is_valid(s_screens[i].scr)) {
+        lv_obj_delete(s_screens[i].scr);
+    }
+    for (int j = i; j < s_screen_count - 1; j++) {
+        s_screens[j] = s_screens[j + 1];
+    }
+    s_screen_count--;
+    s_screens[s_screen_count].scr = NULL;
+    s_screens[s_screen_count].name[0] = '\0';
+}
+
+static void invalidate_screen_cb(const char *name)
+{
+    if (!name || !name[0]) {
+        taskENTER_CRITICAL(&s_lock);
+        s_reload = true;
+        taskEXIT_CRITICAL(&s_lock);
+        return;
+    }
+    taskENTER_CRITICAL(&s_lock);
+    for (int i = 0; i < s_dirty_n; i++) {
+        if (!strcmp(s_dirty[i], name)) {
+            taskEXIT_CRITICAL(&s_lock);
+            return;
+        }
+    }
+    if (s_dirty_n < DIRTY_MAX) {
+        snprintf(s_dirty[s_dirty_n], sizeof(s_dirty[0]), "%s", name);
+        s_dirty_n++;
+    } else {
+        s_reload = true;
+    }
+    taskEXIT_CRITICAL(&s_lock);
+}
+
+static void apply_dirty(void)
+{
+    char names[DIRTY_MAX][40];
+    int n = 0;
+    char current[40];
+
+    taskENTER_CRITICAL(&s_lock);
+    n = s_dirty_n;
+    for (int i = 0; i < n; i++) {
+        snprintf(names[i], sizeof(names[i]), "%s", s_dirty[i]);
+    }
+    s_dirty_n = 0;
+    snprintf(current, sizeof(current), "%s", s_current);
+    taskEXIT_CRITICAL(&s_lock);
+    if (n <= 0) return;
+
+    bool rebuild_current = false;
+    lv_obj_t *blank = NULL;
+    lv_obj_t *active = lv_screen_active();
+
+    for (int i = 0; i < n; i++) {
+        if (current[0] && !strcmp(names[i], current)) {
+            rebuild_current = true;
+        }
+        int idx = find_cached(names[i]);
+        if (idx < 0) {
+            ESP_LOGI(TAG, "invalidated %s (not cached)", names[i]);
+            continue;
+        }
+        if (s_screens[idx].scr == active && !blank) {
+            blank = lv_obj_create(NULL);
+            if (blank) {
+                lv_screen_load(blank);
+                active = blank;
+            }
+        }
+        drop_cached_index(idx);
+        ESP_LOGI(TAG, "invalidated cached screen %s", names[i]);
+    }
+
+    if (rebuild_current && s_active) {
+        s_named_count = 0;
+        s_keyboard_count = 0;
+        s_kb_target_count = 0;
+        s_content_n = 0;
+        s_kbd_n = 0;
+        ui_json_bind_restore();
+        lv_obj_t *scr = get_screen(current);
+        if (scr) {
+            lv_screen_load(scr);
+            settle_content(scr);
+            set_current(current);
+            set_build_ok(true);
+            set_error("");
+            ESP_LOGI(TAG, "JSON UI refreshed: %s", current);
+        } else {
+            ESP_LOGE(TAG, "failed to rebuild %s", current);
+        }
+    }
+    if (blank && lv_obj_is_valid(blank) && lv_screen_active() != blank) {
+        lv_obj_delete(blank);
+    }
 }
 
 /* ---------- apply ---------- */
@@ -1867,15 +2007,22 @@ static int mode_set(int mode)
 {
     (void)mode;
     ui_mode_t m = UI_MODE_JSON;
-    ESP_LOGW(TAG, "UI mode -> json (compiled SquareLine UI is not in this firmware)");
     mode_store(m);
     s_mode_failed = false;
 
     taskENTER_CRITICAL(&s_lock);
+    bool already = (s_mode == UI_MODE_JSON && s_active && !s_reload);
     s_mode = m;
-    s_reload = true;
+    if (!already) {
+        s_reload = true;
+    }
     taskEXIT_CRITICAL(&s_lock);
 
+    if (already) {
+        ESP_LOGI(TAG, "UI mode already json — skip full rebuild");
+    } else {
+        ESP_LOGW(TAG, "UI mode -> json (compiled SquareLine UI is not in this firmware)");
+    }
     return 0;
 }
 
@@ -1922,6 +2069,7 @@ void ui_json_render_register(void)
     ui_json_bind_snapshot();
     screen_deploy_set_ui_hooks(status_cb, apply_cb);
     screen_deploy_set_ui_mode_hook(mode_set);
+    screen_deploy_set_ui_invalidate_hook(invalidate_screen_cb);
     screen_deploy_set_ui_goto_hook(ui_json_render_goto);
 #if UI_JSON_DEBUG_LAYOUT
     screen_deploy_set_ui_debug_hook(dbg_set);
@@ -2141,6 +2289,14 @@ void ui_json_render_service(void)
         }
         reload_ui();
         return;
+    }
+
+    bool has_dirty = false;
+    taskENTER_CRITICAL(&s_lock);
+    has_dirty = (s_dirty_n > 0);
+    taskEXIT_CRITICAL(&s_lock);
+    if (has_dirty) {
+        apply_dirty();
     }
 
     if (!json_mode_wanted()) {

@@ -460,6 +460,7 @@ static esp_err_t screens_put_all_handler(httpd_req_t *req)
                     if (screen_store_save_screen(canonical, json_str, strlen(json_str)) == ESP_OK)
                     {
                         remove_alias_screen_files(canonical);
+                        screen_deploy_notify_screen(canonical);
                         deployed++;
                     }
                     else
@@ -541,6 +542,7 @@ static esp_err_t single_screen_put_handler(httpd_req_t *req)
         err = screen_store_save_screen(name, save_data, strlen(save_data));
         if (err == ESP_OK) {
             remove_alias_screen_files(name);
+            screen_deploy_notify_screen(name);
         }
     }
 
@@ -689,6 +691,7 @@ static esp_err_t screen_patch_handler(httpd_req_t *req)
     {
         screen_store_save_screen(name, updated_str, strlen(updated_str));
         remove_alias_screen_files(name);
+        screen_deploy_notify_screen(name);
         free(updated_str);
     }
 

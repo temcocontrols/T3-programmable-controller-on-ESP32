@@ -53,4 +53,5 @@ idf_component_register(
         "DefaultImages/wifisym_3.json"
         "DefaultImages/wifisym_4.json"
         "DefaultImages/wifisym_Disable.json"
+        "DefaultImages/background.json"
 )

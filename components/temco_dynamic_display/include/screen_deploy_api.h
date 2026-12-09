@@ -27,6 +27,9 @@ typedef int (*screen_ui_set_mode_fn)(int mode);
 /* Queue navigation to a design screen; returns false when unavailable. */
 typedef bool (*screen_ui_goto_fn)(const char *screen_name);
 
+/* Drop one cached screen and rebuild it if it is on screen. NULL name = full reload. */
+typedef void (*screen_ui_invalidate_fn)(const char *name);
+
 /* Enable/disable the renderer's geometry dump (POST /api/eez-device/ui-debug).
  * enable < 0 only reports the current state.  Returns 1 when enabled. */
 typedef int (*screen_ui_debug_fn)(int enable);
@@ -36,10 +39,14 @@ void screen_deploy_set_ui_hooks(screen_ui_status_fn status_fn, screen_ui_apply_f
 void screen_deploy_set_ui_mode_hook(screen_ui_set_mode_fn set_mode_fn);
 void screen_deploy_set_ui_goto_hook(screen_ui_goto_fn goto_fn);
 void screen_deploy_set_ui_debug_hook(screen_ui_debug_fn debug_fn);
+void screen_deploy_set_ui_invalidate_hook(screen_ui_invalidate_fn invalidate_fn);
 
 /* Tell the renderer the stored screen set changed outside a deploy transaction
  * (factory reset): it re-evaluates the mode and reloads the UI. */
 void screen_deploy_notify_applied(void);
+
+/* REST PUT/PATCH of a single screen: rebuild that screen only. */
+void screen_deploy_notify_screen(const char *name);
 
 /* Registers the deploy-transaction, capacity and status endpoints.
  * Called once from dynamic_display_task() after the legacy routes. */

@@ -181,6 +181,8 @@ extern const char _binary_wifisym_4_json_start[];
 extern const char _binary_wifisym_4_json_end[];
 extern const char _binary_wifisym_Disable_json_start[];
 extern const char _binary_wifisym_Disable_json_end[];
+extern const char _binary_background_json_start[];
+extern const char _binary_background_json_end[];
 
 typedef struct {
     const char *name;
@@ -231,6 +233,7 @@ static const default_resource_entry_t DEFAULT_IMAGES[] = {
     {"wifisym_3", _binary_wifisym_3_json_start, _binary_wifisym_3_json_end},
     {"wifisym_4", _binary_wifisym_4_json_start, _binary_wifisym_4_json_end},
     {"wifisym_Disable", _binary_wifisym_Disable_json_start, _binary_wifisym_Disable_json_end},
+    {"background", _binary_background_json_start, _binary_background_json_end},
 };
 
 static const size_t DEFAULT_IMAGES_COUNT = sizeof(DEFAULT_IMAGES) / sizeof(DEFAULT_IMAGES[0]);
