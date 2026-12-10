@@ -21,7 +21,6 @@ idf_component_register(		SRCS
 							"HUB_Module/hub_network_manager.c"
 							"HUB_Module/hub_w5500.c"
 							"flash.c"
-							"bacnet_link_glue.c"
 							"pro_info.c"
 #							"scd40.c"
 							"store.c"
@@ -78,6 +77,7 @@ idf_component_register(		SRCS
 							"usb_cdc.c"
 							"WireGuard_App/WireGuard_App.c"
 							"wifi_web_server.c"
+							"sd_store.c"
 
 						#	EMBED_TXTFILES server_root_cert.pem esp_logo.png
 #							EMBED_TXTFILES ${project_dir}/server_certs/smtp2go.crt
@@ -97,6 +97,10 @@ idf_component_register(		SRCS
 						esp_driver_pcnt
 						esp_driver_rmt
 						esp_driver_spi
+						esp_driver_sdspi
+						esp_driver_sdmmc
+						sdmmc
+						fatfs
 						esp_driver_uart
 						esp_driver_usb_serial_jtag
 						esp_eth
@@ -116,13 +120,15 @@ idf_component_register(		SRCS
 						mbedtls
 						nvs_flash
 						spi_flash
+						temco_IO_control
 						temco_bacnet
 						temco_dynamic_display
 						esp_wireguard
 						snmp_agent
 						${IR_BLASTER_REQUIRES}
 			PRIV_REQUIRES espressif__esp_modem
-							)
+						EMBED_TXTFILES "webui/site.html" "webui/hub.html"
+						)
 
 # Auto-include all .c files from TemcoScreen subdirectory
 file(GLOB TEMCO_SCREEN_SOURCES "TemcoScreen/*.c")

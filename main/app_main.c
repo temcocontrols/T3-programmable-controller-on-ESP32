@@ -35,6 +35,7 @@
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "wifi.h"
+#include "wifi_web_server.h"
 #include "ethernet_task.h"
 #include "flash.h"
 #include "rtc.h"
@@ -74,6 +75,7 @@
 #include "WireGuard_App.h"
 #include "Mqtt_Handler.h"
 #include "hub_snmp.h"
+#include "sd_store.h"
 #if CONFIG_IDF_TARGET_ESP32S3
 #include "ir_blaster.h"
 #if MINI_TSTAT11 != IR_BLASTER_MINI_TSTAT11
@@ -4829,7 +4831,6 @@ void app_main()
 	SW_REV = SOFTREV;
 	count_reboot = 0;
 	Set_Device_Stage(DEVICE_STAGE_INIT);
-	bacnet_io_buffers_bind(); /* IDF bacnet NEW_IO=1 needs new_* before Count_* */
 	Bacnet_Initial_Data();
 	read_default_from_flash();
 
@@ -4915,6 +4916,25 @@ void app_main()
 	if (Modbus.mini_type == PROJECT_HUB) {
 		ESP_LOGI("app_main", "Starting Hub SNMP...");
 		hub_snmp_init();
+        /* Four-blip heartbeat on GPIO23 so the LED signature runs on the hub.
+         * led_init() is not used here: it also drives the fan-module pins. */
+        hub_heartbeat_start();
+
+        /* microSD trend storage (socket J14, SPI mode).  A missing card is not fatal:
+         * the trend logger falls back to the RAM ring and the UI says "no card". */
+        {
+            esp_err_t sd_err = sd_store_init();
+            ESP_LOGI("app_main", "SD store init: %s", esp_err_to_name(sd_err));
+            sd_store_trend_start();
+        }
+
+        /* The HUB2 talks Modbus over the wired ports even when Wi-Fi is idle.
+         * Start the web UI at boot so port 80 answers on every interface;
+         * wifi.c still calls this later and the guard makes it a no-op. */
+        {
+            esp_err_t web_err = wifi_web_server_start();
+            ESP_LOGI("app_main", "HTTP web server: %s", esp_err_to_name(web_err));
+        }
 	}
 
 #if (CONFIG_IDF_TARGET_ESP32S3 == 0)

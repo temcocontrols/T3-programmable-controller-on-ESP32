@@ -462,7 +462,6 @@ extern EXT_RAM_BSS_ATTR Str_Special  Write_Special;
 extern Str_in_point 		*new_inputs;
 extern Str_out_point 		*new_outputs;
 extern Str_variable_point 	*new_vars;
-void bacnet_io_buffers_bind(void);
 extern EXT_RAM_BSS_ATTR Str_in_point  inputs[MAX_INS];
 extern EXT_RAM_BSS_ATTR Str_out_point  	outputs[MAX_OUTS];
 //extern Str_out_point   	*outputs;

@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BF105 HUB Dashboard - Progress</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:#060b0f;color:#cfe4ea;font-family:"Segoe UI",Arial,sans-serif}
+  body{padding:28px 28px 22px}
+  .wrap{width:1544px;margin:0 auto;
+    background:
+      linear-gradient(#060b0f,#060b0f),
+      repeating-linear-gradient(0deg,rgba(34,211,238,.05) 0 1px,transparent 1px 42px),
+      repeating-linear-gradient(90deg,rgba(34,211,238,.05) 0 1px,transparent 1px 42px);
+    background-blend-mode:normal}
+  .frame{position:relative;border:1px solid rgba(34,211,238,.28);border-radius:6px;padding:22px 24px 24px;
+    background:rgba(8,16,22,.72)}
+  .frame:before,.frame:after{content:"";position:absolute;width:22px;height:22px;border:2px solid #22d3ee}
+  .frame:before{left:-2px;top:-2px;border-right:0;border-bottom:0}
+  .frame:after{right:-2px;bottom:-2px;border-left:0;border-top:0}
+
+  .top{display:flex;justify-content:space-between;align-items:flex-end;padding-bottom:14px;border-bottom:1px solid rgba(34,211,238,.18)}
+  .kick{font-size:12px;letter-spacing:2.4px;color:#5d8b97;text-transform:uppercase}
+  h1{font-size:34px;letter-spacing:1px;color:#e6f7fb;font-weight:600;margin-top:6px}
+  h1 span{color:#22d3ee}
+  .stamp{text-align:right;font-size:14px;line-height:1.6;color:#8fb4bf}
+  .stamp b{color:#dff6fb;font-weight:600}
+  .badges{display:flex;gap:10px;justify-content:flex-end;margin-top:8px}
+  .b{font-size:11.5px;letter-spacing:1.2px;padding:4px 9px;border-radius:3px;border:1px solid;text-transform:uppercase}
+  .b.red{color:#f87171;border-color:rgba(248,113,113,.55);background:rgba(248,113,113,.08)}
+  .b.green{color:#34d399;border-color:rgba(52,211,153,.55);background:rgba(52,211,153,.08)}
+  .b.amber{color:#fbbf24;border-color:rgba(251,191,36,.55);background:rgba(251,191,36,.08)}
+  .b.cyan{color:#22d3ee;border-color:rgba(34,211,238,.5);background:rgba(34,211,238,.07)}
+
+  .sec{margin-top:20px}
+  .sec-h{display:flex;align-items:baseline;gap:12px;margin-bottom:10px}
+  .sec-h .n{color:#22d3ee;font-size:12px;letter-spacing:2px}
+  .sec-h h2{font-size:17px;letter-spacing:1.4px;color:#dff6fb;font-weight:600;text-transform:uppercase}
+  .sec-h .note{font-size:12.5px;color:#6f97a2;margin-left:auto}
+
+  .chart{border:1px solid rgba(34,211,238,.16);border-radius:5px;background:rgba(6,14,19,.85);padding:8px 4px 0}
+  .legend{display:flex;gap:22px;font-size:12.5px;color:#8fb4bf;padding:2px 22px 10px}
+  .legend i{display:inline-block;width:22px;height:3px;border-radius:2px;margin-right:7px;vertical-align:middle}
+
+  .kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:14px}
+  .kpi{border:1px solid rgba(34,211,238,.2);border-radius:5px;background:linear-gradient(180deg,rgba(34,211,238,.06),rgba(34,211,238,0));padding:12px 14px}
+  .kpi .k{font-size:11px;letter-spacing:1.4px;color:#6f97a2;text-transform:uppercase}
+  .kpi .v{font-size:27px;color:#e6f7fb;font-weight:600;margin-top:3px;line-height:1.1}
+  .kpi .v small{font-size:13px;color:#7fa6b1;font-weight:400}
+  .kpi .d{font-size:11.5px;color:#8fb4bf;margin-top:4px}
+
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .card{border:1px solid rgba(34,211,238,.16);border-radius:5px;background:rgba(9,18,24,.8);overflow:hidden}
+  .card h3{font-size:12.5px;letter-spacing:1.8px;padding:9px 14px;border-bottom:1px solid rgba(34,211,238,.14)}
+  .card.done h3{color:#34d399;background:rgba(52,211,153,.05)}
+  .card.left h3{color:#fbbf24;background:rgba(251,191,36,.05)}
+  ul{list-style:none;padding:6px 0}
+  li{display:flex;gap:10px;padding:8px 14px;border-bottom:1px dashed rgba(34,211,238,.07);font-size:13.5px;line-height:1.35}
+  li:last-child{border-bottom:0}
+  li .g{width:16px;flex:0 0 16px;text-align:center;font-size:13px}
+  li .t{color:#c8e3ea}
+  li .m{margin-left:auto;font-size:10.5px;letter-spacing:1px;white-space:nowrap;align-self:center;padding:2px 6px;border-radius:2px;border:1px solid}
+  .m.ok{color:#34d399;border-color:rgba(52,211,153,.45)}
+  .m.blk{color:#f87171;border-color:rgba(248,113,113,.5)}
+  .m.next{color:#22d3ee;border-color:rgba(34,211,238,.5)}
+  .m.wait{color:#fbbf24;border-color:rgba(251,191,36,.5)}
+
+  .pipe{display:flex;align-items:stretch;gap:0;margin-top:2px;border:1px solid rgba(34,211,238,.16);border-radius:5px;overflow:hidden}
+  .pn{flex:1;padding:12px 10px 13px;border-right:1px solid rgba(34,211,238,.12);position:relative;background:rgba(9,18,24,.8)}
+  .pn:last-child{border-right:0}
+  .pn .s{font-size:10px;letter-spacing:1.2px;color:#5d8b97}
+  .pn .n{font-size:12.5px;color:#dff6fb;margin-top:5px;line-height:1.25;min-height:32px}
+  .pn .r{font-size:10.5px;margin-top:6px;letter-spacing:.6px}
+  .pn.ok .r{color:#34d399}
+  .pn.blk .r{color:#f87171}
+  .pn.nx .r{color:#22d3ee}
+  .pn.nx{background:rgba(34,211,238,.07)}
+  .pn.blk{background:rgba(248,113,113,.05)}
+  .arrow{position:absolute;right:-7px;top:50%;transform:translateY(-50%);width:12px;height:12px;
+    border-top:1px solid rgba(34,211,238,.5);border-right:1px solid rgba(34,211,238,.5);transform:translateY(-50%) rotate(45deg);z-index:2;background:#08121a}
+  .pn:last-child .arrow{display:none}
+
+  .big{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .bc{border:1px solid rgba(34,211,238,.18);border-radius:5px;background:rgba(9,18,24,.8);padding:14px 16px}
+  .bc .q{font-size:11px;letter-spacing:1.6px;color:#5d8b97;text-transform:uppercase}
+  .bc .a{font-size:15px;color:#e6f7fb;margin-top:8px;line-height:1.4;font-weight:600}
+  .bc .a em{color:#22d3ee;font-style:normal}
+  .bc .x{font-size:12.5px;color:#8fb4bf;margin-top:8px;line-height:1.5}
+  .bc .x b{color:#cfe4ea;font-weight:600}
+
+  .foot{margin-top:16px;display:flex;justify-content:space-between;font-size:11px;color:#547c88;letter-spacing:.4px}
+</style>
+</head>
+<body>
+<div class="wrap"><div class="frame">
+
+  <div class="top">
+    <div>
+      <div class="kick">TEMCO HUB2 · BF105 · PROGRESS REPORT</div>
+      <h1>Dashboard parity: <span>work done</span> vs <span>device proof</span></h1>
+    </div>
+    <div class="stamp">
+      Local time <b>2026-12-10 09:17 CST</b><br>
+      Live probe: <b>192.168.0.191</b> · /dashboard <b>404</b><br>
+      Data source: <b>DEVICE NOT BUILT</b> (factory app still runs)
+      <div class="badges">
+        <span class="b cyan">48 h elapsed</span>
+        <span class="b green">write path proven</span>
+        <span class="b red">boot blocked</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="n">01</span><h2>Progress over time</h2><span class="note">Cumulative items · 12/08 00:00 → 12/10 12:00</span></div>
+    <div class="chart">
+      <div class="legend">
+        <span><i style="background:#22d3ee"></i>Work done: code, image, evidence</span>
+        <span><i style="background:#a78bfa"></i>Image accepted by hub</span>
+        <span><i style="background:#f87171"></i>Hub runs new app (end goal)</span>
+      </div>
+      <svg id="chart" viewBox="0 0 1500 330" width="100%" height="330"></svg>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="k">Elapsed</div><div class="v">48 <small>h</small></div><div class="d">12/08 09:00 → now</div></div>
+      <div class="kpi"><div class="k">Work items</div><div class="v">6 <small>/ 9</small></div><div class="d">code and evidence done</div></div>
+      <div class="kpi"><div class="k">App writes</div><div class="v">5 <small>accepted</small></div><div class="d">3268–3445 KB, 100%</div></div>
+      <div class="kpi"><div class="k">Device boots</div><div class="v" style="color:#f87171">0</div><div class="d">7 ISP runs, 0 starts</div></div>
+      <div class="kpi"><div class="k">Open blockers</div><div class="v" style="color:#fbbf24">2</div><div class="d">boot slot · no image</div></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="n">02</span><h2>Checklist</h2><span class="note">Verified by device reply, file, or screenshot</span></div>
+    <div class="cols">
+      <div class="card done">
+        <h3>DONE · 6</h3>
+        <ul>
+          <li><span class="g">✔</span><span class="t">CM4 vendor image runs on .3 (QEMU chroot, full LuCI stack)</span><span class="m ok">PROVEN</span></li>
+          <li><span class="g">✔</span><span class="t">CM4 UI opens: 500 fixed, argon theme, admin login 302</span><span class="m ok">PROVEN</span></li>
+          <li><span class="g">✔</span><span class="t">HUB UI 3 screens coded: dashboard, live data, alarms, 18.7 KB</span><span class="m ok">CODE</span></li>
+          <li><span class="g">✔</span><span class="t">Firmware built with UI embedded: 3,365,584 B</span><span class="m ok">BUILT</span></li>
+          <li><span class="g">✔</span><span class="t">Write path works: MD5 read-back match after flash</span><span class="m ok">PROVEN</span></li>
+          <li><span class="g">✔</span><span class="t">Chelsea image search: releases, CI, Z:\Hex, shares, her branch</span><span class="m ok">0 FOUND</span></li>
+        </ul>
+      </div>
+      <div class="card left">
+        <h3>LEFT · 5</h3>
+        <ul>
+          <li><span class="g">◻</span><span class="t">Boot slot never switches: bootloader 51 starts the old app</span><span class="m blk">BLOCKER</span></li>
+          <li><span class="g">◻</span><span class="t">Hub serves /dashboard 200 on 192.168.0.191</span><span class="m blk">BLOCKED</span></li>
+          <li><span class="g">◻</span><span class="t">One physical full write: bootloader + partition + otadata + app</span><span class="m next">NEXT</span></li>
+          <li><span class="g">◻</span><span class="t">Chelsea HUB2 .bin: ask her for the file</span><span class="m wait">WAIT</span></li>
+          <li><span class="g">◻</span><span class="t">Hourly phone image of the live UI: waits for a working page</span><span class="m wait">NO SOURCE</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="n">03</span><h2>Where the chain stops</h2><span class="note">First red node is the only real limit</span></div>
+    <div class="pipe">
+      <div class="pn ok"><div class="s">01 · SOURCE</div><div class="n">CM4 image on .3</div><div class="r">DONE</div><i class="arrow"></i></div>
+      <div class="pn ok"><div class="s">02 · UI REF</div><div class="n">LuCI 3 screens open</div><div class="r">DONE</div><i class="arrow"></i></div>
+      <div class="pn ok"><div class="s">03 · PORT</div><div class="n">HUB UI coded</div><div class="r">DONE</div><i class="arrow"></i></div>
+      <div class="pn ok"><div class="s">04 · BUILD</div><div class="n">3.3 MB binary</div><div class="r">DONE</div><i class="arrow"></i></div>
+      <div class="pn ok"><div class="s">05 · WRITE</div><div class="n">ISP app write 100%</div><div class="r">5 RUNS OK</div><i class="arrow"></i></div>
+      <div class="pn blk"><div class="s">06 · BOOT</div><div class="n">Slot select / otadata</div><div class="r">STOP</div><i class="arrow"></i></div>
+      <div class="pn nx"><div class="s">07 · FULL WRITE</div><div class="n">USB + esptool, all 4 regions</div><div class="r">30–45 MIN</div><i class="arrow"></i></div>
+      <div class="pn ok" style="opacity:.55"><div class="s">08 · GOAL</div><div class="n">Live UI on phone</div><div class="r" style="color:#8fb4bf">AFTER 07</div></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="n">04</span><h2>Big picture</h2><span class="note">Direct answers to your three questions</span></div>
+    <div class="big">
+      <div class="bc">
+        <div class="q">Are we getting somewhere?</div>
+        <div class="a">Yes on two layers. <em>No on the device.</em></div>
+        <div class="x">The CM4 reference runs and the HUB UI is <b>coded, built and written</b>. The hub accepts the bytes (MD5 match) but <b>starts the old app</b>. 6 of 9 items done. The gap is one boot step, not the design.</div>
+      </div>
+      <div class="bc">
+        <div class="q">Adjust the plan?</div>
+        <div class="a">Yes. <em>Stop app-only ISP flashes.</em></div>
+        <div class="x">7 runs, 0 starts. The tool writes the app and never touches <b>otadata</b>. Do one full write over USB. Keep Chelsea's .bin as plan B. Do not repeat the same flash.</div>
+      </div>
+      <div class="bc">
+        <div class="q">How long to finish?</div>
+        <div class="a"><em>30–45 min</em> with the hub on the bench.</div>
+        <div class="x">Full write: <b>10–15 min</b>. Boot and Wi-Fi check: <b>10 min</b>. Phone screenshot of the live 3 screens: <b>10 min</b>. If nobody can reach the hub with USB, the device step has <b>no ETA</b>.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span>Sources: /dashboard + /status probe 09:17 · hub.html 12/09 22:56 · temco_app.bin 12/09 22:52 · ISP logs 12/08 12:55 → 12/09 23:00 · PG 3272, 3279, 3273, 3281</span>
+    <span>Report only · no flash · no code change · no row state change</span>
+  </div>
+
+</div></div>
+
+<script>
+(function(){
+  var svg=document.getElementById('chart');
+  var NS='http://www.w3.org/2000/svg';
+  var W=1500,H=330,L=110,R=56,T=18,B=40;
+  var x0=L, x1=W-R, y0=H-B, y1=T;
+  var HOURS=60, VMAX=9;
+  function X(t){return x0+(t/HOURS)*(x1-x0);}
+  function Y(v){return y0-(v/VMAX)*(y0-y1);}
+  function el(n,a){var e=document.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);return e;}
+  // grid
+  for(var v=0;v<=9;v+=3){
+    svg.appendChild(el('line',{x1:x0,y1:Y(v),x2:x1,y2:Y(v),stroke:'rgba(34,211,238,.14)','stroke-width':1}));
+    var tx=el('text',{x:x0-14,y:Y(v)+5,fill:'#6f97a2','font-size':13,'text-anchor':'end'});
+    tx.textContent=v; svg.appendChild(tx);
+  }
+  var ticks=[[0,'12/08 00'],[12,'12:00'],[24,'12/09 00'],[36,'12:00'],[48,'12/10 00'],[60,'12:00']];
+  ticks.forEach(function(p){
+    svg.appendChild(el('line',{x1:X(p[0]),y1:y1,x2:X(p[0]),y2:y0,stroke:'rgba(34,211,238,.07)','stroke-width':1}));
+    var tx=el('text',{x:X(p[0]),y:y0+24,fill:'#5d8b97','font-size':12.5,'text-anchor':'middle'});
+    tx.textContent=p[1]; svg.appendChild(tx);
+  });
+  svg.appendChild(el('line',{x1:x0,y1:y0,x2:x1,y2:y0,stroke:'rgba(34,211,238,.35)','stroke-width':1}));
+  // step series
+  function series(pts,color,dash){
+    var d='';
+    pts.forEach(function(p,i){
+      var x=X(p[0]),y=Y(p[1]);
+      if(i===0){d+='M'+x+' '+y;}
+      else{var py=Y(pts[i-1][1]);d+='L'+x+' '+py+'L'+x+' '+y;}
+    });
+    var path=el('path',{d:d,stroke:color,'stroke-width':3,fill:'none','stroke-linejoin':'miter'});
+    if(dash)path.setAttribute('stroke-dasharray','9 7');
+    svg.appendChild(path);
+  }
+  var work=[[9,0],[14,1],[20,2],[36,3],[39.5,4],[43.3,5],[47,6],[60,6]];
+  var acc=[[12.9,0],[12.9,1],[60,1]];
+  var run=[[0,0],[60,0]];
+  series(run,'#f87171',true);
+  series(acc,'#a78bfa',false);
+  series(work,'#22d3ee',false);
+  // end pills
+  function pill(v,color,txt){
+    var g=el('g',{});
+    g.appendChild(el('rect',{x:x1+8,y:Y(v)-11,width:40,height:22,rx:3,fill:'rgba(6,14,19,.9)',stroke:color}));
+    var t=el('text',{x:x1+28,y:Y(v)+5,fill:color,'font-size':12.5,'text-anchor':'middle'});
+    t.textContent=txt; g.appendChild(t); svg.appendChild(g);
+  }
+  pill(6,'#22d3ee','6/9');
+  pill(1,'#a78bfa','1/9');
+  pill(0,'#f87171','0/9');
+  // milestone dots on work line
+  work.forEach(function(p){
+    svg.appendChild(el('circle',{cx:X(p[0]),cy:Y(p[1]),r:4.5,fill:'#060b0f',stroke:'#22d3ee','stroke-width':2}));
+  });
+})();
+</script>
+</body>
+</html>

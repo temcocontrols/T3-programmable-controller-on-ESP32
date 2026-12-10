@@ -1,0 +1,22 @@
+# Temco HUB2 partition table, vendor-ISP compatible.
+#
+# Why this exists
+# ----------------
+# The Temco ISP tool writes the application image at 0x10000, the offset used by
+# the standard 4 MB / 16 MB T3 layout.  The production table (temco_partitions.csv)
+# starts the factory app at 0x20000, so every ISP write lands in unused flash and
+# the device keeps booting the old image.  That is why seven app-only flashes all
+# reported success and changed nothing.
+#
+# Flash this table once over USB with esptool (bootloader + table + app).  After
+# that, plain app-only flashes from the Temco ISP tool hit the live app slot.
+#
+# Name,  Type,  SubType,  Offset,   Size
+nvs,          data, nvs,      0x9000,   0x4000
+otadata,      data, ota,      0xD000,   0x2000
+phy_init,     data, phy,      0xF000,   0x1000
+factory,      app,  factory,  0x10000,  0x600000
+ota_0,        app,  ota_0,    0x610000, 0x600000
+matter,       data, 0x40,     0xC10000, 0x40000
+storage,      data, spiffs,   0xC50000, 0x20000
+screen_data,  data, 0x41,     0xC70000, 0x100000

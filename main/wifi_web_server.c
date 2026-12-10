@@ -11,9 +11,16 @@
 #include "esp_http_server.h"
 #include "mdns.h"
 
+#include "esp_timer.h"
+#include "esp_flash.h"
+#include "esp_heap_caps.h"
 #include "wifi.h"
 #include "flash.h"
 #include "define.h"
+#include "ud_str.h"
+#include "user_data.h"
+#include "sd_store.h"
+#include "Mqtt_Handler.h"
 #include "wifi_web_server.h"
 #include "dynamic_display_api.h"
 
@@ -34,10 +41,12 @@ static const char INDEX_HTML[] =
 "input,select{width:100%;padding:10px;margin-top:4px;background:#2a2a2a;border:1px solid #444;color:#fff;border-radius:5px;box-sizing:border-box}"
 "button{width:100%;padding:10px;margin-top:15px;background:#38bdf8;border:none;color:#000;font-weight:bold;border-radius:5px;cursor:pointer}"
 "button.scan{background:#444;color:#fff;margin-top:5px}"
+"a.dash{display:block;text-align:center;padding:12px;margin:0 0 12px 0;background:#0e2a3a;border:1px solid #38bdf8;color:#38bdf8;font-weight:bold;border-radius:6px;text-decoration:none;font-size:14px}"
 "#status{margin-top:10px;font-size:13px;text-align:center;color:#4ade80}"
 "</style></head><body>"
 "<div class='box'>"
 "<h3>T3 Wi-Fi Setup</h3>"
+"<a class='dash' href='/hub'>Open Hub Dashboard</a>"
 "<button class='scan' onclick='scan()'>Scan Wi-Fi</button>"
 "<label>Available Networks</label>"
 "<select id='net' onchange='document.getElementById(\"ssid\").value=this.value'><option value=''>-- Select Network --</option></select>"
@@ -152,6 +161,375 @@ static esp_err_t root_get_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html");
     return httpd_resp_send(req, INDEX_HTML, HTTPD_RESP_USE_STRLEN);
+}
+
+/* The hub dashboard pages are embedded from main/webui by the CMake
+ * EMBED_TXTFILES rule, so no filesystem is needed. */
+extern const char _binary_site_html_start[];
+extern const char _binary_site_html_end[];
+extern const char _binary_hub_html_start[];
+extern const char _binary_hub_html_end[];
+
+// GET /hub - AQue-style hardware dashboard (dashboard / live data / alarms)
+static esp_err_t hub_get_handler(httpd_req_t *req)
+{
+    size_t len = (size_t)(_binary_hub_html_end - _binary_hub_html_start);
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, _binary_hub_html_start, len);
+}
+
+// GET /site - legacy site dashboard, kept for the bench page
+static esp_err_t site_get_handler(httpd_req_t *req)
+{
+    size_t len = (size_t)(_binary_site_html_end - _binary_site_html_start);
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, _binary_site_html_start, len);
+}
+
+// GET /api/hub - live values for the dashboard page
+static esp_err_t api_hub_get_handler(httpd_req_t *req)
+{
+    char ipbuf[16] = "0.0.0.0";
+    esp_netif_ip_info_t ip_info = {0};
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("ETH_DEF");
+    if (!netif) netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (netif && esp_netif_get_ip_info(netif, &ip_info) == ESP_OK) {
+        uint32_t a = ip_info.ip.addr;
+        snprintf(ipbuf, sizeof(ipbuf), "%u.%u.%u.%u",
+                 (unsigned)(a & 0xff), (unsigned)((a >> 8) & 0xff),
+                 (unsigned)((a >> 16) & 0xff), (unsigned)((a >> 24) & 0xff));
+    }
+
+    int rssi = 0;
+    char ssid[33] = {0};
+    wifi_ap_record_t ap = {0};
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+        rssi = ap.rssi;
+        snprintf(ssid, sizeof(ssid), "%s", (char *)ap.ssid);
+    }
+
+    uint32_t flash_size = 0;
+    esp_flash_get_size(NULL, &flash_size);
+
+    uint64_t uptime = (uint64_t)(esp_timer_get_time() / 1000000);
+
+    char buf[640];
+    snprintf(buf, sizeof(buf),
+             "{\"ip\":\"%s\",\"id\":%u,\"product\":%u,\"hw\":%u,\"mini_type\":%u,"
+             "\"ver\":\"%d\",\"app\":\"temco-hub\",\"sig\":\"4blip\","
+             "\"uptime\":%llu,\"heap\":%u,\"heap_min\":%u,\"heap_max\":%u,"
+             "\"flash_size\":%u,\"reset\":%d,"
+             "\"rssi\":%d,\"ssid\":\"%s\",\"temp\":null}",
+             ipbuf,
+             (unsigned)Modbus.address,
+             (unsigned)Modbus.product_model,
+             (unsigned)Modbus.hardRev,
+             (unsigned)Modbus.mini_type,
+             (int)SOFTREV,
+             (unsigned long long)uptime,
+             (unsigned)esp_get_free_heap_size(),
+             (unsigned)esp_get_minimum_free_heap_size(),
+             (unsigned)heap_caps_get_total_size(MALLOC_CAP_INTERNAL),
+             (unsigned)flash_size,
+             (int)esp_reset_reason(),
+             rssi, ssid);
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
+}
+
+/* ---------------- HUB2 web APIs: data, alarms, SD history, MQTT config ---------------- */
+
+extern Alarm_point alarms[MAX_ALARMS];
+
+static void json_escape(const char *in, char *out, size_t out_len)
+{
+    size_t j = 0;
+    if (!in) in = "";
+    for (size_t i = 0; in[i] && j + 3 < out_len; i++) {
+        char c = in[i];
+        if (c == '"' || c == '\\') { out[j++] = '\\'; out[j++] = c; }
+        else if (c == '\n' || c == '\r' || c == '\t') { out[j++] = ' '; }
+        else out[j++] = c;
+    }
+    out[j] = 0;
+}
+
+static bool form_get(const char *body, const char *key, char *out, size_t out_len)
+{
+    char pat[32];
+    size_t klen = strlen(key);
+    if (klen + 2 > sizeof(pat)) return false;
+    snprintf(pat, sizeof(pat), "%s=", key);
+
+    const char *p = body;
+    while ((p = strstr(p, pat)) != NULL) {
+        if (p == body || p[-1] == '&') break;
+        p++;
+    }
+    if (!p) return false;
+    p += klen + 1;
+
+    size_t i = 0;
+    while (*p && *p != '&' && i + 1 < out_len) {
+        char c = *p++;
+        if (c == '+') {
+            c = ' ';
+        } else if (c == '%' && p[0] && p[1]) {
+            char hex[3] = { p[0], p[1], 0 };
+            int v = (int)strtol(hex, NULL, 16);
+            if (v > 0) c = (char)v;
+            p += 2;
+        }
+        out[i++] = c;
+    }
+    out[i] = 0;
+    return true;
+}
+
+// GET /api/data - raw input and output values
+static esp_err_t api_data_get_handler(httpd_req_t *req)
+{
+    char *buf = malloc(2400);
+    if (!buf) return httpd_resp_send_500(req);
+
+    int off = snprintf(buf, 2400, "{\"ins\":[");
+    for (int i = 0; i < 8; i++) {
+        off += snprintf(buf + off, 2400 - off, "%s{\"i\":%d,\"n\":\"IN%d\",\"v\":%u}",
+                        i ? "," : "", i, i, (unsigned)input_raw[i]);
+    }
+    off += snprintf(buf + off, 2400 - off, "],\"outs\":[");
+    for (int i = 0; i < 8; i++) {
+        off += snprintf(buf + off, 2400 - off, "%s{\"i\":%d,\"n\":\"OUT%d\",\"v\":%u}",
+                        i ? "," : "", i, i, (unsigned)output_raw[i]);
+    }
+    snprintf(buf + off, 2400 - off, "]}");
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t res = httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
+    free(buf);
+    return res;
+}
+
+// GET /api/alarm - alarm table as JSON
+static esp_err_t api_alarm_get_handler(httpd_req_t *req)
+{
+    char *buf = malloc(2400);
+    if (!buf) return httpd_resp_send_500(req);
+
+    int active = 0, restored = 0, items = 0;
+    for (int i = 0; i < MAX_ALARMS; i++) {
+        if (alarms[i].alarm) active++;
+        else if (alarms[i].alarm_time) restored++;
+    }
+
+    int off = snprintf(buf, 2400, "{\"slots\":%d,\"active\":%d,\"restored\":%d,\"items\":[",
+                       MAX_ALARMS, active, restored);
+    for (int i = 0; i < MAX_ALARMS && off < 2300; i++) {
+        Alarm_point *a = &alarms[i];
+        if (!a->alarm && !a->alarm_time) continue;
+        char msg[96];
+        json_escape((const char *)a->alarm_message, msg, sizeof(msg));
+        off += snprintf(buf + off, 2400 - off,
+                        "%s{\"i\":%d,\"msg\":\"%s\",\"lvl\":%u,\"on\":%d,\"t\":%ld}",
+                        items ? "," : "", i, msg,
+                        (unsigned)a->level, (int)(a->alarm ? 1 : 0), (long)a->alarm_time);
+        items++;
+    }
+    snprintf(buf + off, 2400 - off, "]}");
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t res = httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
+    free(buf);
+    return res;
+}
+
+// GET /api/history?col=heap&n=120 - newest samples from SD card or the RAM ring
+static esp_err_t api_history_get_handler(httpd_req_t *req)
+{
+    char qs[96] = {0};
+    char col[16] = "heap";
+    int n = 120;
+
+    if (httpd_req_get_url_query_str(req, qs, sizeof(qs)) == ESP_OK) {
+        httpd_query_key_value(qs, "col", col, sizeof(col));
+        char nbuf[8] = {0};
+        if (httpd_query_key_value(qs, "n", nbuf, sizeof(nbuf)) == ESP_OK) {
+            n = atoi(nbuf);
+        }
+    }
+
+    char *buf = malloc(6144);
+    if (!buf) return httpd_resp_send_500(req);
+    int len = sd_store_history(col, n, buf, 6144);
+    if (len < 0) {
+        free(buf);
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"err\":\"bad column\"}");
+    }
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t res = httpd_resp_send(req, buf, len);
+    free(buf);
+    return res;
+}
+
+// GET /api/sd - card state and capacity
+static esp_err_t api_sd_get_handler(httpd_req_t *req)
+{
+    uint64_t total = 0, freeb = 0;
+    uint16_t ctype = 0;
+    bool ok = sd_store_info(&total, &freeb, &ctype);
+
+    char buf[320];
+    snprintf(buf, sizeof(buf),
+             "{\"mounted\":%s,\"total_kb\":%llu,\"free_kb\":%llu,\"type\":%u,"
+             "\"file\":\"/sdcard/trend.bin\",\"period_s\":30}",
+             ok ? "true" : "false",
+             (unsigned long long)total, (unsigned long long)freeb, (unsigned)ctype);
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
+}
+
+// POST /api/sd  (format=1) - erase the card and re-create FAT
+static esp_err_t api_sd_post_handler(httpd_req_t *req)
+{
+    char body[128] = {0};
+    int ret = httpd_req_recv(req, body, sizeof(body) - 1);
+    if (ret <= 0) return httpd_resp_send_500(req);
+
+    char v[8] = {0};
+    esp_err_t err = ESP_ERR_INVALID_ARG;
+    if (form_get(body, "format", v, sizeof(v)) && atoi(v) == 1) {
+        err = sd_store_format();
+    }
+
+    uint64_t total = 0, freeb = 0;
+    uint16_t ctype = 0;
+    bool ok = sd_store_info(&total, &freeb, &ctype);
+
+    char buf[200];
+    snprintf(buf, sizeof(buf),
+             "{\"ok\":%s,\"err\":\"%s\",\"mounted\":%s,\"total_kb\":%llu,\"free_kb\":%llu}",
+             err == ESP_OK ? "true" : "false", esp_err_to_name(err),
+             ok ? "true" : "false",
+             (unsigned long long)total, (unsigned long long)freeb);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
+}
+
+// GET /api/config - MQTT client configuration
+static esp_err_t api_config_get_handler(httpd_req_t *req)
+{
+    char brk[65], us[33], cid[33], pub[65], sub[65];
+    json_escape(mqtt_point.reg.broker, brk, sizeof(brk));
+    json_escape(mqtt_point.reg.username, us, sizeof(us));
+    json_escape(mqtt_point.reg.client_id, cid, sizeof(cid));
+    json_escape(mqtt_point.reg.pub_topic, pub, sizeof(pub));
+    json_escape(mqtt_point.reg.sub_topic, sub, sizeof(sub));
+
+    char *buf = malloc(640);
+    if (!buf) return httpd_resp_send_500(req);
+    snprintf(buf, 640,
+             "{\"enable\":%u,\"connected\":%u,\"port\":%u,\"broker\":\"%.64s\",\"username\":\"%.32s\","
+             "\"has_password\":%s,\"client_id\":\"%.32s\",\"pub_topic\":\"%.64s\",\"sub_topic\":\"%.64s\"}",
+             (unsigned)mqtt_point.reg.enable, (unsigned)mqtt_point.reg.connected,
+             (unsigned)mqtt_point.reg.port, brk, us,
+             mqtt_point.reg.password[0] ? "true" : "false", cid, pub, sub);
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t res = httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
+    free(buf);
+    return res;
+}
+
+// POST /api/config - save MQTT settings to NVS and restart the client
+static esp_err_t api_config_post_handler(httpd_req_t *req)
+{
+    char body[768];
+    int ret = httpd_req_recv(req, body, sizeof(body) - 1);
+    if (ret <= 0) return httpd_resp_send_500(req);
+    body[ret] = 0;
+
+    char v[96];
+    if (form_get(body, "enable", v, sizeof(v))) mqtt_point.reg.enable = atoi(v) ? 1 : 0;
+    if (form_get(body, "port", v, sizeof(v))) {
+        int p = atoi(v);
+        if (p > 0 && p < 65536) mqtt_point.reg.port = (uint16_t)p;
+    }
+    if (form_get(body, "broker", v, sizeof(v))) snprintf((char *)mqtt_point.reg.broker, sizeof(mqtt_point.reg.broker), "%.63s", v);
+    if (form_get(body, "username", v, sizeof(v))) snprintf((char *)mqtt_point.reg.username, sizeof(mqtt_point.reg.username), "%.31s", v);
+    if (form_get(body, "password", v, sizeof(v)) && v[0]) snprintf((char *)mqtt_point.reg.password, sizeof(mqtt_point.reg.password), "%.31s", v);
+    if (form_get(body, "client_id", v, sizeof(v))) snprintf((char *)mqtt_point.reg.client_id, sizeof(mqtt_point.reg.client_id), "%.31s", v);
+    if (form_get(body, "pub_topic", v, sizeof(v))) snprintf((char *)mqtt_point.reg.pub_topic, sizeof(mqtt_point.reg.pub_topic), "%.63s", v);
+    if (form_get(body, "sub_topic", v, sizeof(v))) snprintf((char *)mqtt_point.reg.sub_topic, sizeof(mqtt_point.reg.sub_topic), "%.63s", v);
+
+    esp_err_t err = save_mqtt_config_to_flash();
+    Mqtt_Handler_Apply_Config();
+
+    ESP_LOGI(TAG, "MQTT config from web: enable=%u broker=%s:%u save=%s",
+             (unsigned)mqtt_point.reg.enable, (char *)mqtt_point.reg.broker,
+             (unsigned)mqtt_point.reg.port, esp_err_to_name(err));
+
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, err == ESP_OK ? "{\"ok\":true}" : "{\"ok\":false}");
+}
+
+static void restart_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(600));
+    esp_restart();
+}
+
+// POST /api/restart
+static esp_err_t api_restart_post_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, "{\"ok\":true}");
+    xTaskCreate(restart_task, "hub_restart", 3072, NULL, 5, NULL);
+    return ESP_OK;
+}
+
+// GET /status - device identity, the string the bench check greps for
+static esp_err_t status_get_handler(httpd_req_t *req)
+{
+    char ipbuf[16] = "0.0.0.0";
+    esp_netif_ip_info_t ip_info = {0};
+    esp_netif_t *eth = esp_netif_get_handle_from_ifkey("ETH_DEF");
+    if (!eth) eth = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (eth && esp_netif_get_ip_info(eth, &ip_info) == ESP_OK) {
+        uint32_t a = ip_info.ip.addr; /* little endian on lwip */
+        snprintf(ipbuf, sizeof(ipbuf), "%u.%u.%u.%u",
+                 (unsigned)(a & 0xff), (unsigned)((a >> 8) & 0xff),
+                 (unsigned)((a >> 16) & 0xff), (unsigned)((a >> 24) & 0xff));
+    }
+
+    char buf[256];
+    snprintf(buf, sizeof(buf),
+             "{\"ip\":\"%s\",\"id\":%u,\"product\":%u,\"hw\":%u,"
+             "\"mini_type\":%u,\"ver\":\"%d\",\"app\":\"%s\","
+             "\"sig\":\"4blip\",\"ui\":\"/hub\"}",
+             ipbuf,
+             (unsigned)Modbus.address,
+             (unsigned)Modbus.product_model,
+             (unsigned)Modbus.hardRev,
+             (unsigned)Modbus.mini_type,
+             (int)SOFTREV,
+             "temco-hub");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
 }
 
 // GET /scan
@@ -272,13 +650,22 @@ esp_err_t wifi_web_server_start(void)
         dynamic_display_api_stop();
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 8;
-    config.max_open_sockets = 4;
+    config.max_uri_handlers = 20;
+    config.max_open_sockets = 5;
     config.lru_purge_enable = true;
     config.backlog_conn = 2;
 
     ESP_LOGE(TAG, "Starting HTTP Web Server on port %d", config.server_port);
-    if (httpd_start(&server, &config) == ESP_OK) {
+    esp_err_t start_err = httpd_start(&server, &config);
+    if (start_err != ESP_OK) {
+        /* Low-memory fallback: fewer sockets, same handlers. */
+        ESP_LOGE(TAG, "httpd_start failed (%s); retry with 3 sockets", esp_err_to_name(start_err));
+        config.max_open_sockets = 3;
+        config.backlog_conn = 1;
+        start_err = httpd_start(&server, &config);
+        ESP_LOGE(TAG, "httpd_start retry: %s", esp_err_to_name(start_err));
+    }
+    if (start_err == ESP_OK && server) {
         httpd_uri_t root_uri = {
             .uri       = "/",
             .method    = HTTP_GET,
@@ -302,6 +689,102 @@ esp_err_t wifi_web_server_start(void)
             .user_ctx  = NULL
         };
         httpd_register_uri_handler(server, &save_uri);
+
+        httpd_uri_t hub_uri = {
+            .uri       = "/hub",
+            .method    = HTTP_GET,
+            .handler   = hub_get_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &hub_uri);
+
+        httpd_uri_t status_uri = {
+            .uri       = "/status",
+            .method    = HTTP_GET,
+            .handler   = status_get_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &status_uri);
+
+        httpd_uri_t site_uri = {
+            .uri       = "/site",
+            .method    = HTTP_GET,
+            .handler   = site_get_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &site_uri);
+
+        httpd_uri_t api_hub_uri = {
+            .uri       = "/api/hub",
+            .method    = HTTP_GET,
+            .handler   = api_hub_get_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &api_hub_uri);
+
+        httpd_uri_t api_data_uri = {
+            .uri       = "/api/data",
+            .method    = HTTP_GET,
+            .handler   = api_data_get_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &api_data_uri);
+
+        httpd_uri_t api_alarm_uri = {
+            .uri       = "/api/alarm",
+            .method    = HTTP_GET,
+            .handler   = api_alarm_get_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &api_alarm_uri);
+
+        httpd_uri_t api_hist_uri = {
+            .uri       = "/api/history",
+            .method    = HTTP_GET,
+            .handler   = api_history_get_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &api_hist_uri);
+
+        httpd_uri_t api_sd_get_uri = {
+            .uri       = "/api/sd",
+            .method    = HTTP_GET,
+            .handler   = api_sd_get_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &api_sd_get_uri);
+
+        httpd_uri_t api_sd_post_uri = {
+            .uri       = "/api/sd",
+            .method    = HTTP_POST,
+            .handler   = api_sd_post_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &api_sd_post_uri);
+
+        httpd_uri_t api_cfg_get_uri = {
+            .uri       = "/api/config",
+            .method    = HTTP_GET,
+            .handler   = api_config_get_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &api_cfg_get_uri);
+
+        httpd_uri_t api_cfg_post_uri = {
+            .uri       = "/api/config",
+            .method    = HTTP_POST,
+            .handler   = api_config_post_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &api_cfg_post_uri);
+
+        httpd_uri_t api_restart_uri = {
+            .uri       = "/api/restart",
+            .method    = HTTP_POST,
+            .handler   = api_restart_post_handler,
+            .user_ctx  = NULL
+        };
+        httpd_register_uri_handler(server, &api_restart_uri);
 
         return ESP_OK;
     }
