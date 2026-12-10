@@ -1,5 +1,6 @@
 {
   "bg_color": "#000000",
+  "bg_image": "background",
   "bitmaps": [
     "backsmallarrow"
   ],

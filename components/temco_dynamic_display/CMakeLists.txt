@@ -14,6 +14,7 @@ idf_component_register(
         json
         nvs_flash
         mbedtls
+        freertos
     EMBED_TXTFILES
         "DefaultScreens/start_up_screen.json"
         "DefaultScreens/home_screen.json"
@@ -52,4 +53,5 @@ idf_component_register(
         "DefaultImages/wifisym_3.json"
         "DefaultImages/wifisym_4.json"
         "DefaultImages/wifisym_Disable.json"
+        "DefaultImages/background.json"
 )

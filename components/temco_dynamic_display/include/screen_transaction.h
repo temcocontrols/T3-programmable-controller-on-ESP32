@@ -32,6 +32,10 @@ const char *screen_txn_active_slot(void);
 int screen_txn_revision(void);
 bool screen_txn_is_ready(void);
 
+/* REST PUT/PATCH writes the active slot in place.  Bump revision 0 → 1 so the
+ * next boot does not treat those files as factory JSON and overwrite them. */
+esp_err_t screen_txn_note_customized(void);
+
 /* start screen of the last successful commit ("" when unset) */
 const char *screen_txn_start_screen(void);
 

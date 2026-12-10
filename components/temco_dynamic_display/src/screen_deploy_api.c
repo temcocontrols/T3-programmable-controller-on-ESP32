@@ -32,6 +32,7 @@ static screen_ui_apply_fn s_apply_fn;
 static screen_ui_set_mode_fn s_set_mode_fn;
 static screen_ui_goto_fn s_goto_fn;
 static screen_ui_debug_fn s_debug_fn;
+static screen_ui_invalidate_fn s_invalidate_fn;
 
 void screen_deploy_set_ui_mode_hook(screen_ui_set_mode_fn set_mode_fn)
 {
@@ -48,6 +49,11 @@ void screen_deploy_set_ui_debug_hook(screen_ui_debug_fn debug_fn)
     s_debug_fn = debug_fn;
 }
 
+void screen_deploy_set_ui_invalidate_hook(screen_ui_invalidate_fn invalidate_fn)
+{
+    s_invalidate_fn = invalidate_fn;
+}
+
 void screen_deploy_set_ui_hooks(screen_ui_status_fn status_fn, screen_ui_apply_fn apply_fn)
 {
     s_status_fn = status_fn;
@@ -57,6 +63,15 @@ void screen_deploy_set_ui_hooks(screen_ui_status_fn status_fn, screen_ui_apply_f
 void screen_deploy_notify_applied(void)
 {
     if (s_apply_fn) s_apply_fn(screen_txn_active_slot(), screen_txn_revision());
+}
+
+void screen_deploy_notify_screen(const char *name)
+{
+    if (s_invalidate_fn) {
+        s_invalidate_fn(name);
+        return;
+    }
+    screen_deploy_notify_applied();
 }
 
 /* ---------- helpers ---------- */

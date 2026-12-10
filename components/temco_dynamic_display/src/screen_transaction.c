@@ -460,6 +460,19 @@ int screen_txn_revision(void)
     return s_revision;
 }
 
+esp_err_t screen_txn_note_customized(void)
+{
+    if (!s_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_revision > 0) {
+        return ESP_OK;
+    }
+    const char *start = s_start_screen[0] ? s_start_screen : "start_up_screen";
+    ESP_LOGI(TAG, "REST edit: slot %c revision 0 -> 1 (keep live screens across reboot)", s_active);
+    return write_commit(s_active, 1, start);
+}
+
 bool screen_txn_is_ready(void)
 {
     return s_ready;

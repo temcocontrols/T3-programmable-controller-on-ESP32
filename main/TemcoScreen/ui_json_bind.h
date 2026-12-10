@@ -15,6 +15,10 @@ void ui_json_bind_snapshot(void);
 /* Hand every global back to its compiled object (call before deleting JSON screens). */
 void ui_json_bind_restore(void);
 
+/* After deleting some JSON screens, point slots at freed objects back to orig.
+ * Leaves bindings for screens that are still cached. */
+void ui_json_bind_prune_invalid(void);
+
 /* Point ui_<name>/uic_<name> at obj; returns true when at least one slot matched. */
 bool ui_json_bind_apply(const char *name, lv_obj_t *obj);
 

@@ -791,6 +791,16 @@ void ui_json_bind_restore(void)
     }
 }
 
+void ui_json_bind_prune_invalid(void)
+{
+    for (size_t i = 0; i < UI_JSON_BIND_COUNT; i++) {
+        lv_obj_t *o = *s_bind[i].slot;
+        if (o && !lv_obj_is_valid(o)) {
+            *s_bind[i].slot = s_bind[i].orig;
+        }
+    }
+}
+
 bool ui_json_bind_apply(const char *name, lv_obj_t *obj)
 {
     if (!name || !obj) return false;
