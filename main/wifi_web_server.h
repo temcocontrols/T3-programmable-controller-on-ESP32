@@ -17,6 +17,10 @@ esp_err_t wifi_start_softap(void);
 // Start HTTP Web Server on port 80
 esp_err_t wifi_web_server_start(void);
 
+// Start the same server from the Ethernet address, for a hub that has no WiFi.
+// Registers the ETH got-IP handler and starts the server now.
+esp_err_t wifi_web_server_watch_ethernet(void);
+
 // Stop HTTP Web Server
 void wifi_web_server_stop(void);
 

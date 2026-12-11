@@ -14,6 +14,7 @@
 #include "esp_log.h"
 
 #include "esp_partition.h"
+#include "esp_heap_caps.h"
 #include "esp_system.h"
 #include <string.h>
 #include "freertos/semphr.h"
@@ -2317,7 +2318,7 @@ void read_point_info(void)
 #define TRENDLOG_PAGE_SIZE      SPI_FLASH_SEC_SIZE   /* 4096 */
 #define TRENDLOG_LEGACY_ADDR    0x10000              /* inside "storage" */
 #define TRENDLOG_LEGACY_PAGES   16                   /* 64 KB window */
-#define TRENDLOG_MAX_PAGES      1024                 /* 4 MB ring */
+#define TRENDLOG_MAX_PAGES      4096                 /* 16 MB ring */
 
 uint16_t current_page;  //
 uint16_t total_page;
@@ -2329,8 +2330,21 @@ static uint16_t s_tlog_pages;     /* pages in use */
 static bool     s_tlog_ready;
 static bool     s_tlog_indexed;
 
-/* First stored record time of each page, 0 when the page holds nothing yet. */
-static uint32_t s_tlog_time[TRENDLOG_MAX_PAGES];
+/* First stored record time of each page, 0 when the page holds nothing yet.
+ * Sixteen megabytes of pages means a sixteen kilobyte index, which does not
+ * belong in internal RAM next to BACnet and WireGuard, so it comes from
+ * PSRAM once and is released never. */
+static uint32_t *s_tlog_time;
+
+static uint32_t *trendlog_index_alloc(void)
+{
+    uint32_t *p = (uint32_t *)heap_caps_calloc(TRENDLOG_MAX_PAGES, sizeof(uint32_t),
+                                               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (p == NULL) {
+        p = (uint32_t *)calloc(TRENDLOG_MAX_PAGES, sizeof(uint32_t));
+    }
+    return p;
+}
 
 static uint32_t trendlog_be_time(U32_T stored)
 {
@@ -2358,6 +2372,17 @@ static void trendlog_resolve(void)
         s_tlog_pages = TRENDLOG_LEGACY_PAGES;
     }
     if (s_tlog_pages > TRENDLOG_MAX_PAGES) s_tlog_pages = TRENDLOG_MAX_PAGES;
+
+    /* The page index is sixteen kilobytes at this depth, so it lives in PSRAM
+     * and is taken once. Without it there is no index and no range query, which
+     * is a reason to stop here rather than to run without one. */
+    if (s_tlog_time == NULL) {
+        s_tlog_time = trendlog_index_alloc();
+        if (s_tlog_time == NULL) {
+            ESP_LOGE("trendlog", "no memory for the %u page index", (unsigned)s_tlog_pages);
+            return;
+        }
+    }
     s_tlog_ready = true;
 
     ESP_LOGI("trendlog", "%u pages of %u B, %s layout", s_tlog_pages,
@@ -2371,11 +2396,12 @@ uint16_t trendlog_page_count(void)
 }
 
 /* Read the head record of every page once, so a range query can skip pages
- * without records in the window. 1024 partition reads of 16 bytes. */
+ * without records in the window. 4096 partition reads of 16 bytes, about a
+ * third of a second at boot. */
 static void trendlog_index_build(void)
 {
     trendlog_resolve();
-    if (s_tlog_indexed) return;
+    if (s_tlog_indexed || s_tlog_time == NULL) return;
 
     for (uint16_t i = 0; i < s_tlog_pages; i++) {
         Str_mon_element head;
@@ -2406,7 +2432,14 @@ uint16_t trendlog_pages_for_range(uint32_t t_from, uint32_t t_to,
 
     if (out == NULL || out_max == 0) return 0;
 
-    uint16_t order[TRENDLOG_MAX_PAGES];
+    /* 4096 entries is eight kilobytes, too much for this task stack. */
+    uint16_t *order = (uint16_t *)heap_caps_malloc(TRENDLOG_MAX_PAGES * sizeof(uint16_t),
+                                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (order == NULL) {
+        order = (uint16_t *)malloc(TRENDLOG_MAX_PAGES * sizeof(uint16_t));
+    }
+    if (order == NULL) return 0;
+
     uint16_t n = 0;
     for (uint16_t i = 0; i < s_tlog_pages; i++) {
         if (s_tlog_time[i] == 0) continue;      /* page never written */
@@ -2421,7 +2454,10 @@ uint16_t trendlog_pages_for_range(uint32_t t_from, uint32_t t_to,
         order[j + 1] = i;
         n++;
     }
-    if (n == 0) return 0;
+    if (n == 0) {
+        free(order);
+        return 0;
+    }
 
     uint16_t first = 0;
     uint16_t count = n;
@@ -2444,6 +2480,7 @@ uint16_t trendlog_pages_for_range(uint32_t t_from, uint32_t t_to,
     for (uint16_t i = 0; i < count; i++) {
         out[i] = order[first + i];
     }
+    free(order);
     return count;
 }
 
@@ -2488,7 +2525,7 @@ esp_err_t save_trendlog(void)
 
    /* keep the page index current: the page now starts with the record that was
     * just written, so the next range query needs no rebuild */
-   if (s_tlog_indexed && page < TRENDLOG_MAX_PAGES) {
+   if (s_tlog_indexed && s_tlog_time != NULL && page < TRENDLOG_MAX_PAGES) {
 	   s_tlog_time[page] = trendlog_be_time(write_mon_point_buf_to_flash[0].time);
    }
 
