@@ -20,3 +20,7 @@ ota_0,        app,  ota_0,    0x610000, 0x600000
 matter,       data, 0x40,     0xC10000, 0x40000
 storage,      data, spiffs,   0xC50000, 0x20000
 screen_data,  data, 0x41,     0xC70000, 0x100000
+# trendlog: same 16 MB of 4 KB pages as the production table, so the SD and
+# flash trend stores hold the same depth whatever table is in the board.
+trendlog,     data, spiffs,   0xD70000, 0x1000000
+# used till 0x1D70000 of 0x2000000 (2.6 MB left for future growth)
