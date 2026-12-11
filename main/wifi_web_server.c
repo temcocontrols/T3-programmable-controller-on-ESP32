@@ -503,37 +503,6 @@ static esp_err_t api_restart_post_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
-// GET /status - device identity, the string the bench check greps for
-static esp_err_t status_get_handler(httpd_req_t *req)
-{
-    char ipbuf[16] = "0.0.0.0";
-    esp_netif_ip_info_t ip_info = {0};
-    esp_netif_t *eth = esp_netif_get_handle_from_ifkey("ETH_DEF");
-    if (!eth) eth = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-    if (eth && esp_netif_get_ip_info(eth, &ip_info) == ESP_OK) {
-        uint32_t a = ip_info.ip.addr; /* little endian on lwip */
-        snprintf(ipbuf, sizeof(ipbuf), "%u.%u.%u.%u",
-                 (unsigned)(a & 0xff), (unsigned)((a >> 8) & 0xff),
-                 (unsigned)((a >> 16) & 0xff), (unsigned)((a >> 24) & 0xff));
-    }
-
-    char buf[256];
-    snprintf(buf, sizeof(buf),
-             "{\"ip\":\"%s\",\"id\":%u,\"product\":%u,\"hw\":%u,"
-             "\"mini_type\":%u,\"ver\":\"%d\",\"app\":\"%s\","
-             "\"sig\":\"4blip\",\"ui\":\"/hub\"}",
-             ipbuf,
-             (unsigned)Modbus.address,
-             (unsigned)Modbus.product_model,
-             (unsigned)Modbus.hardRev,
-             (unsigned)Modbus.mini_type,
-             (int)SOFTREV,
-             "temco-hub");
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
-    return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
-}
-
 // GET /scan
 static esp_err_t scan_get_handler(httpd_req_t *req)
 {
