@@ -3,7 +3,7 @@
 # Why this exists
 # ---------------
 # App-only flashes from the Temco ISP tool land at 0x10000. This project's
-# factory slot is 0x20000, so those writes go to unused flash and the board keeps
+# factory slot is 0x120000, so those writes go to unused flash and the board keeps
 # booting the older image. This script does the one write that fixes the layout:
 # bootloader, partition table and app, with the app at the offset the table says.
 #
@@ -28,7 +28,7 @@ $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $bd = Join-Path $repo $BuildDir
 
 $tableFile = if ($Table -eq 'isp') { 'temco_partitions_isp.csv' } else { 'temco_partitions.csv' }
-$appOffset = if ($Table -eq 'isp') { '0x10000' } else { '0x20000' }
+$appOffset = if ($Table -eq 'isp') { '0x10000' } else { '0x120000' }
 
 $arts = @(
     @{ name = 'bootloader.bin';        addr = '0x0' },
@@ -94,4 +94,5 @@ if (-not $NoVerify) {
 
 Write-Host ""
 Write-Host "done. Open http://192.168.0.191/hub and check five pages."
+
 

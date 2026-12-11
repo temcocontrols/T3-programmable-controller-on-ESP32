@@ -1,17 +1,20 @@
 
+# HUB2 layout, matching the Temco custom bootloader.
+#
+# The custom bootloader (written with flash_download_tool_3.9.9_R2) fixes two app
+# areas: factory 0x20000 for 1 MB, ota_0 0x120000 for 6 MB. The Temco ISP tool
+# writes later app images to 0x120000, so ota_0 is the live slot and holds the
+# large image. See Documents/Plan/BOOTLOADER_LAYOUT.md.
+
 # Name,   Type, SubType, Offset,   Size, Flags
 nvs,      data, nvs,      0x9000,   0x10000
 # 64kb
 otadata,  data, ota,      0x19000,  0x2000
 phy_init, data, phy,      0x1B000,  0x1000
 
-# using temco bootloader -- 1 MB for bootloader and 6 MB for application
-#factory,  app,  factory,  0x20000,  0x100000
-#ota_0,    app,  ota_0,    0x120000, 0x600000
-
-# for flash directly without bootloader - app - 6 MB, OTA- 1 MB(N/A)
-factory,  app,  factory,  0x20000,  0x600000
-ota_0,    app,  ota_0,    0x620000, 0x100000
+# bootloader-owned application area: 1 MB factory, then the live 6 MB ota_0
+factory,  app,  factory,  0x20000,  0x100000
+ota_0,    app,  ota_0,    0x120000, 0x600000
 
 matter,   data, nvs,      0x720000, 0x40000
  # ~256 KB (important for matter)
