@@ -16,6 +16,7 @@
 #include "esp_partition.h"
 #include "esp_system.h"
 #include <string.h>
+#include "freertos/semphr.h"
 #include "ud_str.h"
 #include "user_data.h"
 #include "driver/uart.h"
@@ -56,6 +57,40 @@ extern uint32_t  high_spd_counter_tempbuf[32/*HI_COMMON_CHANNEL*/];
 
 #define SPI_FLASH_SEC_SIZE 4096
 
+/* ---- trendlog page lock ---------------------------------------------------
+
+   save_trendlog() runs in the monitor task. It erases one 4 KB page, then
+   writes it. read_trendlog() runs in the HTTP task and reads the same pages.
+   Nothing spaced the two apart, so a read that landed inside the erase came
+   back blank or half old, half new.
+
+   This one mutex serialises one page access at a time. It changes no stored
+   layout, no record size and no page count. Both callers keep their existing
+   signatures.
+
+   Created once in Flash_Inital(), which app_main() calls before the monitor
+   task or the HTTP server starts. If it is not there yet, both functions run
+   unlocked, as they did before.                                            */
+
+static SemaphoreHandle_t trendlog_lock = NULL;
+
+static int trendlog_lock_take(TickType_t wait)
+{
+	if (trendlog_lock == NULL)
+	{
+		return true;
+	}
+	return xSemaphoreTake(trendlog_lock, wait) == pdTRUE;
+}
+
+static void trendlog_lock_give(void)
+{
+	if (trendlog_lock != NULL)
+	{
+		(void)xSemaphoreGive(trendlog_lock);
+	}
+}
+
 esp_err_t save_uint8_to_flash(const char* key, uint8_t value)
 {
 	nvs_handle_t my_handle;
@@ -65,10 +100,13 @@ esp_err_t save_uint8_to_flash(const char* key, uint8_t value)
 	if (err != ESP_OK) return err;
 
 	err = nvs_set_u8(my_handle, key, value);
-	if (err != ESP_OK) return err;
+	if (err != ESP_OK) { nvs_close(my_handle); return err; }
 
+	/* nvs_close() only releases the handle; without nvs_commit() the value
+	 * stays in the page cache and is lost if the unit is powered off. */
+	err = nvs_commit(my_handle);
 	nvs_close(my_handle);
-	return ESP_OK;
+	return err;
 }
 
 esp_err_t save_uint16_to_flash(const char* key, uint16_t value)
@@ -81,10 +119,11 @@ esp_err_t save_uint16_to_flash(const char* key, uint16_t value)
 	if (err != ESP_OK) return err;
 
 	err = nvs_set_u16(my_handle, key, value);
-	if (err != ESP_OK) return err;
+	if (err != ESP_OK) { nvs_close(my_handle); return err; }
 
+	err = nvs_commit(my_handle);
 	nvs_close(my_handle);
-	return ESP_OK;
+	return err;
 }
 
 esp_err_t save_int16_to_flash(const char* key, int16_t value)
@@ -97,10 +136,11 @@ esp_err_t save_int16_to_flash(const char* key, int16_t value)
 	if (err != ESP_OK) return err;
 
 	err = nvs_set_i16(my_handle, key, value);
-	if (err != ESP_OK) return err;
+	if (err != ESP_OK) { nvs_close(my_handle); return err; }
 
+	err = nvs_commit(my_handle);
 	nvs_close(my_handle);
-	return ESP_OK;
+	return err;
 }
 
 esp_err_t read_uint8_from_falsh(const char* key, uint8_t* value)
@@ -364,6 +404,11 @@ esp_err_t read_default_from_flash(void)
 		Modbus.en_time_sync_with_pc = 0;
 		nvs_set_u8(my_handle, FLASH_EN_TIME_SYNC_PC, Modbus.en_time_sync_with_pc);
 	}
+	/* The Time screen reads the sync mode from the settings image, which nothing
+	 * else seeds at boot (it is otherwise only written by the UI, or forced to 0
+	 * by sntp_start_default on a WireGuard gateway). */
+	Setting_Info.reg.en_time_sync_with_pc = Modbus.en_time_sync_with_pc;
+	ESP_LOGI("FL", "boot: en_time_sync_with_pc=%u", (unsigned)Modbus.en_time_sync_with_pc);
 	nvs_get_u8(my_handle, FLASH_EN_SNTP, &Modbus.en_sntp);
 	if(err == ESP_ERR_NVS_NOT_FOUND || Modbus.en_sntp == 0 || Modbus.en_sntp > 5)
 	{
@@ -372,7 +417,16 @@ esp_err_t read_default_from_flash(void)
 		nvs_set_u8(my_handle, FLASH_EN_SNTP, Modbus.en_sntp);
 	}
 
-	nvs_get_u16(my_handle, FLASH_TIME_ZONE, (uint16 *)&timezone);
+	err = nvs_get_u16(my_handle, FLASH_TIME_ZONE, (uint16 *)&timezone);
+	if(err != ESP_OK)
+	{
+		/* No usable persisted value (missing, or written by an older build as a
+		 * different NVS type): fall back to the +08:00 default that Timer_task
+		 * used to hard-code, and store it with the type the reader expects. */
+		timezone = 800;
+		nvs_set_u16(my_handle, FLASH_TIME_ZONE, (uint16_t)timezone);
+	}
+	ESP_LOGI("FL", "boot: timezone=%d (read err=%s)", (int)timezone, esp_err_to_name(err));
 	nvs_get_u8(my_handle, FLASH_DSL, &Daylight_Saving_Time);
 
 	err = nvs_get_u8(my_handle, FLASH_MAX_VARS, &max_vars);
@@ -714,6 +768,8 @@ esp_err_t read_default_from_flash(void)
 		}
 	}
 #endif
+	/* Persist the defaults this pass created (nvs_close alone drops them). */
+	err = nvs_commit(my_handle);
 	// Close
 	nvs_close(my_handle);
 
@@ -1034,6 +1090,10 @@ void Flash_Inital(void)
 	uint16_t  len = 0;
 //	ChangeFlash = 0;
 	count_write_Flash = 0;
+	if (trendlog_lock == NULL)
+	{
+		trendlog_lock = xSemaphoreCreateMutex();
+	}
 	for(loop = 0;loop < MAX_POINT_TYPE;loop++)
 	{
 		Flash_Position[loop].valid = 1;
@@ -2237,41 +2297,200 @@ void read_point_info(void)
 
 #if 1//TRENDLOG
 
-// SPI_FLASH_SEC_SIZE = 4k
-#define 	MAX_TREND_PAGE 16	// max page is 16, 16 * 4k = 64k
+/* The trendlog is a ring of 4 KB pages, one stored record block per page.
+ *
+ * Where it lives is decided at runtime, not compiled in. When the partition
+ * table carries a data partition labelled "trendlog" (the shipping table has
+ * one of 4 MB), the whole ring uses it: 1024 pages, 262144 records. A unit
+ * still carrying the old 9.5 MB table has no such partition, so it falls back
+ * to the 64 KB window that has always lived inside "storage" at 0x10000, and
+ * boots exactly as before. One image, both layouts.
+ *
+ * Depth needs no new setting: the record interval stays whatever T3000 already
+ * writes, and the store simply stops overwriting so soon.
+ *
+ * A page index of first-record times is rebuilt from page heads after boot and
+ * kept current as pages are written, so a query for a time window reads only
+ * the pages that can hold it instead of walking the whole ring.
+ */
+
+#define TRENDLOG_PAGE_SIZE      SPI_FLASH_SEC_SIZE   /* 4096 */
+#define TRENDLOG_LEGACY_ADDR    0x10000              /* inside "storage" */
+#define TRENDLOG_LEGACY_PAGES   16                   /* 64 KB window */
+#define TRENDLOG_MAX_PAGES      1024                 /* 4 MB ring */
+
 uint16_t current_page;  //
 uint16_t total_page;
 extern uint8_t flag_flash_covered;
+
+static const esp_partition_t *s_tlog_part;
+static uint32_t s_tlog_base;      /* offset inside the partition of page 0 */
+static uint16_t s_tlog_pages;     /* pages in use */
+static bool     s_tlog_ready;
+static bool     s_tlog_indexed;
+
+/* First stored record time of each page, 0 when the page holds nothing yet. */
+static uint32_t s_tlog_time[TRENDLOG_MAX_PAGES];
+
+static uint32_t trendlog_be_time(U32_T stored)
+{
+    return ((stored & 0x000000FFu) << 24) |
+           ((stored & 0x0000FF00u) << 8)  |
+           ((stored & 0x00FF0000u) >> 8)  |
+           ((stored & 0xFF000000u) >> 24);
+}
+
+static void trendlog_resolve(void)
+{
+    if (s_tlog_ready) return;
+
+    const esp_partition_t *own =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "trendlog");
+
+    if (own != NULL && own->size >= (uint32_t)TRENDLOG_PAGE_SIZE * 2) {
+        s_tlog_part = own;
+        s_tlog_base = 0;
+        s_tlog_pages = (uint16_t)(own->size / TRENDLOG_PAGE_SIZE);
+    } else {
+        s_tlog_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
+                                               ESP_PARTITION_SUBTYPE_ANY, "storage");
+        s_tlog_base = TRENDLOG_LEGACY_ADDR;
+        s_tlog_pages = TRENDLOG_LEGACY_PAGES;
+    }
+    if (s_tlog_pages > TRENDLOG_MAX_PAGES) s_tlog_pages = TRENDLOG_MAX_PAGES;
+    s_tlog_ready = true;
+
+    ESP_LOGI("trendlog", "%u pages of %u B, %s layout", s_tlog_pages,
+             (unsigned)TRENDLOG_PAGE_SIZE, (s_tlog_base == 0) ? "own partition" : "legacy storage window");
+}
+
+uint16_t trendlog_page_count(void)
+{
+    trendlog_resolve();
+    return s_tlog_pages;
+}
+
+/* Read the head record of every page once, so a range query can skip pages
+ * without records in the window. 1024 partition reads of 16 bytes. */
+static void trendlog_index_build(void)
+{
+    trendlog_resolve();
+    if (s_tlog_indexed) return;
+
+    for (uint16_t i = 0; i < s_tlog_pages; i++) {
+        Str_mon_element head;
+        s_tlog_time[i] = 0;
+        if (esp_partition_read(s_tlog_part,
+                               s_tlog_base + (uint32_t)i * TRENDLOG_PAGE_SIZE,
+                               &head, sizeof(head)) != ESP_OK) {
+            continue;
+        }
+        if (head.mark == 0x0a0d) {
+            s_tlog_time[i] = trendlog_be_time(head.time);
+        }
+    }
+    s_tlog_indexed = true;
+}
+
+/* Pages that can hold records in [t_from, t_to], in chronological order.
+ * Writes advance page 0, 1, 2 ... and wrap, so page times form a rotated
+ * ascending sequence; sorting the live pages by their head time puts them back
+ * in time order. A page is included when its head time is at or before t_to and
+ * the next page's head time is after t_from, so the page that straddles the
+ * start of the window is not lost. t_from or t_to may be 0, meaning unbounded.
+ * Returns the number of page numbers written to out. */
+uint16_t trendlog_pages_for_range(uint32_t t_from, uint32_t t_to,
+                                  uint16_t *out, uint16_t out_max)
+{
+    trendlog_index_build();
+
+    if (out == NULL || out_max == 0) return 0;
+
+    uint16_t order[TRENDLOG_MAX_PAGES];
+    uint16_t n = 0;
+    for (uint16_t i = 0; i < s_tlog_pages; i++) {
+        if (s_tlog_time[i] == 0) continue;      /* page never written */
+        /* insertion sort: the ring is already ordered apart from the wrap, so
+         * this is a merge of two ascending runs in practice */
+        uint32_t t = s_tlog_time[i];
+        int j = (int)n - 1;
+        while (j >= 0 && s_tlog_time[order[j]] > t) {
+            order[j + 1] = order[j];
+            j--;
+        }
+        order[j + 1] = i;
+        n++;
+    }
+    if (n == 0) return 0;
+
+    uint16_t first = 0;
+    uint16_t count = n;
+    if (t_from != 0) {
+        /* the page whose time is the last one at or before t_from may still
+         * hold records inside the window */
+        uint16_t k = 0;
+        while (k < n && s_tlog_time[order[k]] <= t_from) k++;
+        first = (k > 0) ? (uint16_t)(k - 1) : 0;
+    }
+    if (t_to != 0) {
+        uint16_t k = first;
+        while (k < n && s_tlog_time[order[k]] <= t_to) k++;
+        count = (uint16_t)(k - first);
+    } else {
+        count = (uint16_t)(n - first);
+    }
+    if (count > out_max) count = out_max;
+
+    for (uint16_t i = 0; i < count; i++) {
+        out[i] = order[first + i];
+    }
+    return count;
+}
+
 esp_err_t save_trendlog(void)
 {
-	STR_flag_flash ptr_flash;
 	uint8_t err=0xff;
-	uint16_t loop;
+	trendlog_resolve();
 	//  step 1: Ѱ���û�flash id
-	const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_ANY, "storage");
+	const esp_partition_t *partition = s_tlog_part;
 
 	assert(partition != NULL);
 
+	if (!trendlog_lock_take(portMAX_DELAY))
+	{
+		return ESP_ERR_TIMEOUT;
+	}
+
+	const uint32_t page = (uint32_t)(current_page % s_tlog_pages);
+	const uint32_t addr = s_tlog_base + page * TRENDLOG_PAGE_SIZE;
+
 //	sprintf(debug_array,"save_trendlog current_page = %d \r",current_page);
 //	debug_info(debug_array);
-	err = esp_partition_erase_range(partition, TRENDLOG_ADDR + (current_page % MAX_TREND_PAGE) * SPI_FLASH_SEC_SIZE, SPI_FLASH_SEC_SIZE);
+	err = esp_partition_erase_range(partition, addr, TRENDLOG_PAGE_SIZE);
 	if(err != 0)
 	{//debug_info("erase error");
+	 trendlog_lock_give();
 	 return err;//ESP_LOGI(TAG, "user  flash erase range ----%d",err);
 	}
 	//else
 		//debug_info("erase ok");
 
-	err = esp_partition_write(partition, TRENDLOG_ADDR + (current_page % MAX_TREND_PAGE) * SPI_FLASH_SEC_SIZE,write_mon_point_buf_to_flash,SPI_FLASH_SEC_SIZE);
+	err = esp_partition_write(partition, addr, write_mon_point_buf_to_flash, TRENDLOG_PAGE_SIZE);
 
    if(err != 0)
    {//debug_info("flash write error");
+	   trendlog_lock_give();
 	   return err ;
    }
    //else
 	  // debug_info("flash write ok");
    // save current_page
 
+   /* keep the page index current: the page now starts with the record that was
+    * just written, so the next range query needs no rebuild */
+   if (s_tlog_indexed && page < TRENDLOG_MAX_PAGES) {
+	   s_tlog_time[page] = trendlog_be_time(write_mon_point_buf_to_flash[0].time);
+   }
 
    current_page++;
    /*if(current_page >= MAX_TREND_PAGE)
@@ -2282,39 +2501,80 @@ esp_err_t save_trendlog(void)
    Test[22]++;
    Test[23] = current_page;
    save_uint16_to_flash(FLASH_CURRENT_TLG_PAGE,current_page);
+   trendlog_lock_give();
 	return ESP_OK;
 }
 
 
-esp_err_t read_trendlog(uint16_t page_total,uint8_t seg)
-{
-	// Find the partition map in the partition table
-	const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
-//	sprintf(debug_array,"read_trendlog page = %d, seg = %d\r",page,seg);
-//	debug_info(debug_array);
-	assert(partition != NULL);
-	//STR_flag_flash ptr_flash;
-	//U16_T base_addr;
-	U8_T loop,i;
-	uint8_t  err = 0xff;
+/* Read one trendlog segment into a buffer the caller owns.
 
-	// 400(read packet length)
-	// bacnet trasfer length is defined 400 by us
-	// total 11 packets, 400 * 10 + 96 = 4096
-	uint8_t page;
-	page = page_total % MAX_TREND_PAGE;
+   The caller passes the room, so two readers cannot overwrite each other. One
+   page holds 10 segments of 25 records and a tail segment of 6. seg 0 to 9 is a
+   full segment, seg 10 is the tail. Sizes come from the record type, not from a
+   byte count copied by hand. */
+esp_err_t read_trendlog_bytes(uint16_t page_total, uint8_t seg,
+                              void *dst, size_t dst_len)
+{
+	trendlog_resolve();
+	const esp_partition_t *partition = s_tlog_part;
+	const size_t full_seg = (size_t)MAX_MON_POINT_READ * sizeof(Str_mon_element);	// 400
+	const size_t tail_seg = (size_t)6 * sizeof(Str_mon_element);					// 96
+	size_t need;
+	uint32_t page;
+	esp_err_t err;
+
+	assert(partition != NULL);
+
+	if (dst == NULL)
+	{
+		return ESP_ERR_INVALID_ARG;
+	}
+
+	if (seg < 10)
+	{
+		need = full_seg;
+	}
+	else if (seg == 10)
+	{
+		need = tail_seg;
+	}
+	else
+	{
+		return ESP_ERR_INVALID_ARG;
+	}
+
+	if (dst_len < need)
+	{
+		return ESP_ERR_INVALID_SIZE;
+	}
+
+	page = (uint32_t)(page_total % s_tlog_pages);
 
 	Test[20]++;
 	Test[21] = page;
-	if(seg < 10)
-		err = esp_partition_read(partition, TRENDLOG_ADDR + page * SPI_FLASH_SEC_SIZE + seg * 400, &read_mon_point_buf_from_flash, 400);
-	else if(seg == 10)
-		err = esp_partition_read(partition, TRENDLOG_ADDR + page * SPI_FLASH_SEC_SIZE + seg * 400, &read_mon_point_buf_from_flash, 96);
-	else
-		err = 1;
 
+	/* The write side holds this lock across erase and write. Wait for it, and
+	   fail the segment rather than hand back a page that is mid-erase. */
+	if (!trendlog_lock_take(pdMS_TO_TICKS(2000)))
+	{
+		return ESP_ERR_TIMEOUT;
+	}
+
+	err = esp_partition_read(partition,
+	                         s_tlog_base + page * TRENDLOG_PAGE_SIZE + seg * 400,
+	                         dst, need);
+
+	trendlog_lock_give();
 	return err;
+}
 
+/* The original call, kept for the bacnet path. It reads into the shared buffer
+   and cannot tell two readers apart, so new code uses read_trendlog_bytes. */
+esp_err_t read_trendlog(uint16_t page_total,uint8_t seg)
+{
+	return read_trendlog_bytes(page_total, seg,
+	                           read_mon_point_buf_from_flash,
+	                           sizeof(read_mon_point_buf_from_flash));
 }
 
 

@@ -250,6 +250,9 @@ enum {
 	MODBUS_WIREGUARD_PEER_IP2,
 	MODBUS_WIREGUARD_PEER_IP3,
 	MODBUS_WIREGUARD_PEER_IP4,
+	/* Read-only status. 2210 tunnel state, 2211 active underlay. */
+	MODBUS_WIREGUARD_STATE = 2210,
+	MODBUS_WIREGUARD_UNDERLAY_ACTIVE,
 	/* Keepalive is fixed to 25 seconds - not configurable */
 	/* Ping address is fixed to 10.0.0.1 - not configurable */
 

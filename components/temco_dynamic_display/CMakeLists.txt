@@ -2,6 +2,8 @@ idf_component_register(
     SRCS
         "src/dynamic_display_api.c"
         "src/screen_flash_store.c"
+        "src/screen_transaction.c"
+        "src/screen_deploy_api.c"
     INCLUDE_DIRS
         "include"
     PRIV_INCLUDE_DIRS
@@ -11,6 +13,7 @@ idf_component_register(
         spiffs
         json
         nvs_flash
+        mbedtls
     EMBED_TXTFILES
         "DefaultScreens/start_up_screen.json"
         "DefaultScreens/home_screen.json"
@@ -25,6 +28,11 @@ idf_component_register(
         "DefaultScreens/holiday_calender_screen.json"
         "DefaultScreens/wireguard_screen.json"
         "DefaultScreens/ddns_screen.json"
+        "DefaultScreens/ir_blaster_screen.json"
+        "DefaultScreens/ir_slot_detail_screen.json"
+        "DefaultScreens/hub_status_screen.json"
+        "DefaultScreens/plc_home_screen.json"
+        "DefaultScreens/plc_energy_screen.json"
         "DefaultImages/power_symbol_30.json"
         "DefaultImages/calendar_40.json"
         "DefaultImages/control_panel_40.json"

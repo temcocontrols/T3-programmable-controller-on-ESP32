@@ -17,6 +17,10 @@ matter,   data, nvs,      0x720000, 0x40000
  # ~256 KB (important for matter)
 storage,  data, nvs,      0x760000, 0x20000
 # other data
-screen_data, data, spiffs, 0x780000, 0x100000
+screen_data, data, spiffs, 0x780000, 0x200000
 
-# used till 0x880000.
+# trendlog: 4 MB of 4 KB pages, 1024 pages, 262144 stored records
+# flash is 32 MB, this uses 4 MB of the free space after screen_data
+trendlog, data, spiffs,  0x980000, 0x400000
+
+# used till 0xD80000.

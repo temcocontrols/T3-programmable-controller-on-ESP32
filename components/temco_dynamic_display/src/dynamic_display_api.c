@@ -7,8 +7,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_http_server.h"
+#include "screen_deploy_api.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_heap_caps.h"
 #include "cJSON.h"
 
 #include "dynamic_display_api.h"
@@ -56,6 +58,23 @@ static esp_err_t send_error(httpd_req_t *req, int status_code, const char *messa
         httpd_resp_set_status(req, "500 Internal Server Error");
     }
     return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+}
+
+/* Screen/image name tables used to be locals on the httpd task stack.
+ * `info_handler` alone held 32*64 + 64*64 = 6 KB of them and
+ * `collect_ordered_screen_names` added another 2 KB underneath it, which is
+ * more than the 8 KB task stack: `GET /device/info` (and `GET /screens`)
+ * overflowed the stack and reset the HTTP server, after which every request on
+ * port 80 hung or was refused while Modbus kept answering.
+ *
+ * They live on the heap now. Every allocation is checked, so a low-memory
+ * moment answers 503 instead of taking the server down, and the tables are
+ * per-request, so the up-to-3 concurrent sockets cannot share them. */
+typedef char name64_t[64];
+
+static name64_t *name_table_alloc(size_t count)
+{
+    return (name64_t *)calloc(count, sizeof(name64_t));
 }
 
 static esp_err_t read_body_dynamic(httpd_req_t *req, char **out_buf, size_t *out_len)
@@ -159,6 +178,11 @@ static const screen_slot_t k_screen_slots[] = {
     {"holiday_calender_screen", "HolidayCalenderScreen"},
     {"wireguard_screen", "WireGuardScreen"},
     {"ddns_screen", "DdnsScreen"},
+    {"ir_blaster_screen", "IrBlaster"},
+    {"ir_slot_detail_screen", "IrSlotDetail"},
+    {"hub_status_screen", "HubStatus"},
+    {"plc_home_screen", "PlcHome"},
+    {"plc_energy_screen", "PlcEnergy"},
 };
 
 static const size_t k_screen_slot_count = sizeof(k_screen_slots) / sizeof(k_screen_slots[0]);
@@ -202,9 +226,14 @@ static int screen_slot_index(const char *canonical)
 
 static void remove_alias_screen_files(const char *canonical)
 {
-    char listed[MAX_SCREENS_LIST][64];
+    name64_t *listed = name_table_alloc(MAX_SCREENS_LIST);
+    if (!listed) {
+        ESP_LOGW(TAG, "remove_alias_screen_files: no memory for the name table");
+        return;
+    }
     size_t count = 0;
     if (screen_store_list_screens(listed, MAX_SCREENS_LIST, &count) != ESP_OK) {
+        free(listed);
         return;
     }
 
@@ -216,20 +245,47 @@ static void remove_alias_screen_files(const char *canonical)
             screen_store_delete_screen(listed[i]);
         }
     }
+    free(listed);
 }
 
 static void cleanup_all_alias_screen_files(void)
 {
-    for (size_t i = 0; i < k_screen_slot_count; i++) {
-        remove_alias_screen_files(k_screen_slots[i].canonical);
+    /* One directory scan and one name table for the whole sweep. This runs on
+     * every /screens and /device/info request; the old per-slot loop re-listed
+     * the directory and re-allocated the 2 KB table once per screen slot. */
+    name64_t *listed = name_table_alloc(MAX_SCREENS_LIST);
+    if (!listed) {
+        ESP_LOGW(TAG, "cleanup_all_alias_screen_files: no memory for the name table");
+        return;
     }
+    size_t count = 0;
+    if (screen_store_list_screens(listed, MAX_SCREENS_LIST, &count) != ESP_OK) {
+        free(listed);
+        return;
+    }
+
+    for (size_t i = 0; i < count; i++) {
+        char resolved[64];
+        resolve_screen_name(resolved, sizeof(resolved), listed[i]);
+        if (strcmp(resolved, listed[i]) == 0 || screen_slot_index(resolved) < 0) {
+            continue;
+        }
+        ESP_LOGI(TAG, "Removing alias screen file '%s' (canonical '%s')", listed[i], resolved);
+        screen_store_delete_screen(listed[i]);
+    }
+    free(listed);
 }
 
 static size_t collect_ordered_screen_names(char names[][64], size_t max_count)
 {
-    char listed[MAX_SCREENS_LIST][64];
+    name64_t *listed = name_table_alloc(MAX_SCREENS_LIST);
     size_t listed_count = 0;
-    screen_store_list_screens(listed, MAX_SCREENS_LIST, &listed_count);
+    if (listed) {
+        screen_store_list_screens(listed, MAX_SCREENS_LIST, &listed_count);
+    } else {
+        /* OOM: fall back to the built-in slot order only. */
+        ESP_LOGW(TAG, "collect_ordered_screen_names: no memory for the name table");
+    }
 
     size_t out = 0;
     for (size_t i = 0; i < k_screen_slot_count && out < max_count; i++) {
@@ -256,6 +312,7 @@ static size_t collect_ordered_screen_names(char names[][64], size_t max_count)
         names[out][63] = '\0';
         out++;
     }
+    free(listed);
     return out;
 }
 
@@ -267,10 +324,18 @@ static esp_err_t info_handler(httpd_req_t *req)
 {
     cleanup_all_alias_screen_files();
 
-    char screen_names[MAX_SCREENS_LIST][64];
-    size_t screen_count = collect_ordered_screen_names(screen_names, MAX_SCREENS_LIST);
+    /* 6 KB of name tables used to sit on the 8 KB httpd stack; see the note on
+     * `name_table_alloc`. */
+    name64_t *screen_names = name_table_alloc(MAX_SCREENS_LIST);
+    name64_t *image_names = name_table_alloc(MAX_IMAGES_LIST);
+    if (!screen_names || !image_names) {
+        free(screen_names);
+        free(image_names);
+        ESP_LOGE(TAG, "info_handler: no memory for the name tables");
+        return send_error(req, 503, "no memory for the device inventory");
+    }
 
-    char image_names[MAX_IMAGES_LIST][64];
+    size_t screen_count = collect_ordered_screen_names(screen_names, MAX_SCREENS_LIST);
     size_t image_count = 0;
     screen_store_list_images(image_names, MAX_IMAGES_LIST, &image_count);
 
@@ -317,11 +382,21 @@ static esp_err_t info_handler(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "dark_theme", true);
     cJSON_AddStringToObject(root, "color_format", "RGB565");
 
+    /* Release the name tables before serialising: the printed JSON is another
+     * full copy on an already tight internal heap. */
+    free(screen_names);
+    free(image_names);
+
     char *json_out = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
 
-    esp_err_t res = send_json_str(req, json_out ? json_out : "{}");
-    if (json_out) free(json_out);
+    if (!json_out) {
+        ESP_LOGE(TAG, "info_handler: could not serialise the inventory");
+        return send_error(req, 503, "no memory to serialise the device inventory");
+    }
+
+    esp_err_t res = send_json_str(req, json_out);
+    free(json_out);
     return res;
 }
 
@@ -329,7 +404,11 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
 {
     cleanup_all_alias_screen_files();
 
-    char screen_names[MAX_SCREENS_LIST][64];
+    name64_t *screen_names = name_table_alloc(MAX_SCREENS_LIST);
+    if (!screen_names) {
+        ESP_LOGE(TAG, "screens_get_all_handler: no memory for the name table");
+        return send_error(req, 503, "no memory for the screen list");
+    }
     size_t count = collect_ordered_screen_names(screen_names, MAX_SCREENS_LIST);
 
     set_cors_headers(req);
@@ -351,6 +430,7 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
             {
                 ESP_LOGW(TAG, "Header send failed at screen %s: %s", screen_names[i], esp_err_to_name(ret));
                 free(raw_json);
+                free(screen_names);
                 return ret;
             }
 
@@ -398,6 +478,7 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
             {
                 ESP_LOGW(TAG, "Body send failed at screen %s: %s", screen_names[i], esp_err_to_name(ret));
                 free(raw_json);
+                free(screen_names);
                 return ret;
             }
 
@@ -406,6 +487,7 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
             {
                 ESP_LOGW(TAG, "Closing brace send failed at screen %s: %s", screen_names[i], esp_err_to_name(ret));
                 free(raw_json);
+                free(screen_names);
                 return ret;
             }
 
@@ -414,7 +496,9 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
     }
 
     httpd_resp_send_chunk(req, "],\"meta\":{\"panel_name\":\"T3-ESP32\",\"serial_number\":0}}", HTTPD_RESP_USE_STRLEN);
-    return httpd_resp_send_chunk(req, NULL, 0);
+    esp_err_t out = httpd_resp_send_chunk(req, NULL, 0);
+    free(screen_names);
+    return out;
 }
 
 static esp_err_t screen_get_one_handler(httpd_req_t *req)
@@ -860,9 +944,18 @@ static esp_err_t reset_defaults_handler(httpd_req_t *req)
         return send_error(req, 500, "Failed to reset display storage");
     }
 
-    char screen_names[MAX_SCREENS_LIST][64];
+    /* the revision is back to 0: let the renderer re-evaluate the mode, which
+     * in "auto" returns the panel to the compiled screens */
+    screen_deploy_notify_applied();
+
+    name64_t *screen_names = name_table_alloc(MAX_SCREENS_LIST);
+    if (!screen_names) {
+        ESP_LOGE(TAG, "reset_defaults_handler: no memory for the name table");
+        return send_error(req, 503, "screens restored but no memory to count them");
+    }
     size_t screen_count = 0;
     screen_store_list_screens(screen_names, MAX_SCREENS_LIST, &screen_count);
+    free(screen_names);
 
     char resp[96];
     snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"screens_restored\":%u}", (unsigned)screen_count);
@@ -894,29 +987,62 @@ void dynamic_display_task(void *pvParameters)
         return;
     }
     s_started = true;
-    // Initialize SPIFFS screen storage and seed default screens if needed
-    esp_err_t ret = screen_store_init();
+
+    // Mount the storage first (fast); seeding is deferred until the REST server
+    // is listening because validating every embedded file takes seconds.
+    esp_err_t ret = screen_store_mount();
     if (ret != ESP_OK)
     {
-        ESP_LOGE(TAG, "Failed to initialize screen flash storage");
+        ESP_LOGE(TAG, "Failed to initialize screen flash storage: %s", esp_err_to_name(ret));
     }
     else
     {
         httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-        config.max_uri_handlers = 20;
+        config.max_uri_handlers = 32;
         /* LWIP_MAX_SOCKETS is shared with MQTT/BACnet/Modbus TCP. Default
          * httpd uses 7 clients + listen + ctrl and then accept() fails with
          * errno 23 (ENFILE). Keep a small pool and drop idle sessions. */
-        config.max_open_sockets = 4;
+        config.max_open_sockets = 3;
         config.lru_purge_enable = true;
         config.backlog_conn = 2;
         config.recv_wait_timeout = 10;
         config.send_wait_timeout = 10;
-        config.stack_size = 20480; // Increase stack size for JSON processing
+        /* The server task stack must come from internal RAM, which is the
+         * scarcest resource on this board (16 MB of PSRAM, but the JSON trees
+         * the renderer keeps alive consume internal memory).  20 KB did not fit
+         * after the default screens grew; 8 KB is still twice the IDF default. */
+        config.stack_size = 8192;
         config.uri_match_fn = httpd_uri_match_wildcard;
 
-        ESP_LOGI(TAG, "Starting Dynamic Display REST Server on port %d", config.server_port);
-        if (httpd_start(&s_server, &config) != ESP_OK)
+        ESP_LOGI(TAG, "Starting Dynamic Display REST Server on port %d "
+                      "(internal heap %u, largest internal block %u)",
+                 config.server_port,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+
+        /* The server task needs a ~20 KB contiguous block of internal RAM, which
+         * is not available in the first seconds after Wi-Fi init: starting too
+         * early fails with ESP_ERR_HTTPD_TASK and leaves the listen socket
+         * behind, so subsequent attempts cannot bind.  Wait for the network
+         * stack to settle, then try a bounded number of times. */
+        vTaskDelay(pdMS_TO_TICKS(8000));
+
+        esp_err_t herr = ESP_FAIL;
+        for (int attempt = 1; attempt <= 2; ++attempt)
+        {
+            herr = httpd_start(&s_server, &config);
+            if (herr == ESP_OK)
+            {
+                break;
+            }
+            ESP_LOGE(TAG, "httpd_start attempt %d failed: %s (internal heap %u, largest internal block %u)",
+                     attempt, esp_err_to_name(herr),
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+            s_server = NULL;
+            vTaskDelay(pdMS_TO_TICKS(4000));
+        }
+        if (herr != ESP_OK)
         {
             ESP_LOGE(TAG, "Failed to start HTTP server");
             s_started = false;
@@ -949,7 +1075,12 @@ void dynamic_display_task(void *pvParameters)
                 httpd_register_uri_handler(s_server, &uris[i]);
             }
 
+            screen_deploy_register_handlers(s_server);
+
             ESP_LOGI(TAG, "Dynamic Display REST Server initialized successfully");
+
+            /* only now pay the cost of validating/creating the embedded defaults */
+            screen_store_seed_defaults();
         }
     }
     vTaskDelete(NULL); // Delete this task as it's no longer needed

@@ -21,8 +21,10 @@
 #include "user_data.h"
 #include "sd_store.h"
 #include "Mqtt_Handler.h"
+#include "fw_rev.h"
 #include "wifi_web_server.h"
 #include "dynamic_display_api.h"
+#include "HUB_Module/hub_api.h"
 
 static const char *TAG = "WIFI_WEB";
 static httpd_handle_t server = NULL;
@@ -641,6 +643,45 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// GET /status - who is this board? For a technician with a browser and no T3000.
+// The revision and the build string come from fw_rev.c, the same source the
+// registers and the first line of the boot log use.
+static esp_err_t status_get_handler(httpd_req_t *req)
+{
+    char buf[256];
+    char ip[16];
+
+    // Start from the configured address. A hub on the wired path has no netif
+    // entry here, and the configured address is still the useful answer.
+    snprintf(ip, sizeof(ip), "%u.%u.%u.%u",
+             Modbus.ip_addr[0], Modbus.ip_addr[1], Modbus.ip_addr[2], Modbus.ip_addr[3]);
+
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (netif == NULL) {
+        netif = esp_netif_get_handle_from_ifkey("ETH_DEF");
+    }
+    if (netif != NULL) {
+        esp_netif_ip_info_t ip_info;
+        if (esp_netif_get_ip_info(netif, &ip_info) == ESP_OK && ip_info.ip.addr != 0) {
+            snprintf(ip, sizeof(ip), IPSTR, IP2STR(&ip_info.ip));
+        }
+    }
+
+    snprintf(buf, sizeof(buf),
+             "{\"ip\":\"%s\",\"id\":%u,\"product\":%u,\"hw\":%u,\"mini_type\":%u,"
+             "\"ver\":\"%s\",\"app\":\"%s\",\"ui\":\"/hub\"}",
+             ip,
+             (unsigned)Modbus.address,
+             (unsigned)Modbus.product_model,
+             (unsigned)Modbus.hardRev,
+             (unsigned)Modbus.mini_type,
+             fw_rev_text(),
+             fw_rev_full());
+
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
+}
+
 // Start HTTP Web Server
 esp_err_t wifi_web_server_start(void)
 {
@@ -650,10 +691,15 @@ esp_err_t wifi_web_server_start(void)
         dynamic_display_api_stop();
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 20;
+    // 15 handlers in this file plus 5 to 6 from the read-only API
+    // (/metrics, /api/v1/query, query_range, labels, series).
+    config.max_uri_handlers = 24;
     config.max_open_sockets = 5;
     config.lru_purge_enable = true;
     config.backlog_conn = 2;
+    // The API builds its JSON on the httpd task and serves PSRAM-sized bodies, so
+    // it needs more than the 4 KB default stack.
+    config.stack_size = 8192;
 
     ESP_LOGE(TAG, "Starting HTTP Web Server on port %d", config.server_port);
     esp_err_t start_err = httpd_start(&server, &config);
@@ -785,6 +831,15 @@ esp_err_t wifi_web_server_start(void)
             .user_ctx  = NULL
         };
         httpd_register_uri_handler(server, &api_restart_uri);
+
+        // The read-only API registers on this handle rather than starting its own
+        // server. One owner of port 80, so the five-page UI, the config page,
+        // /metrics and /api/v1/* all answer on the same origin. Registration is
+        // idempotent, so a reconnect that restarts this server simply re-registers.
+        esp_err_t api_err = hub_api_attach(server);
+        if (api_err != ESP_OK) {
+            ESP_LOGE(TAG, "hub api attach failed: %s", esp_err_to_name(api_err));
+        }
 
         return ESP_OK;
     }

@@ -1,0 +1,294 @@
+{
+  "bg_color": "#000000",
+  "bitmaps": [
+    "backsmallarrow"
+  ],
+  "fonts": [
+    [
+      "lv_font_montserrat_18",
+      18
+    ],
+    [
+      "lv_font_montserrat_40",
+      40
+    ]
+  ],
+  "widgets": {
+    "HubStatus": {
+      "sub_type": "screen",
+      "type": "Widget",
+      "text_type": "literal",
+      "width": 0,
+      "height": 0,
+      "x_pos": 0,
+      "y_pos": 0,
+      "obj_text": "",
+      "children": {
+        "HubTitlePanel": {
+          "type": "Widget",
+          "sub_type": "panel",
+          "width": 0,
+          "height": 50,
+          "x_pos": 0,
+          "y_pos": 0,
+          "align": "top_mid",
+          "bg_color": "#101418",
+          "children": {
+            "HubTitleLabel": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "width": 0,
+              "height": 0,
+              "x_pos": 0,
+              "y_pos": 0,
+              "align": "center",
+              "obj_text": "Hub Status",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18",
+                    "text_color": "#e8edf3"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "HubRows": {
+          "type": "Widget",
+          "sub_type": "panel",
+          "width": 420,
+          "height": 330,
+          "x_pos": 0,
+          "y_pos": 20,
+          "align": "center",
+          "bg_opa": 0,
+          "children": {
+            "HubProductKey": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "x_pos": 0,
+              "y_pos": 0,
+              "align": "top_left",
+              "obj_text": "Product",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18",
+                    "text_color": "#8b98a7"
+                  }
+                }
+              }
+            },
+            "HubProductVal": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "x_pos": 0,
+              "y_pos": 0,
+              "align": "top_right",
+              "obj_text": "—",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18",
+                    "text_color": "#3ecf8e"
+                  }
+                }
+              }
+            },
+            "HubHardwareKey": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "x_pos": 0,
+              "y_pos": 44,
+              "align": "top_left",
+              "obj_text": "Hardware",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18",
+                    "text_color": "#8b98a7"
+                  }
+                }
+              }
+            },
+            "HubHardwareVal": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "x_pos": 0,
+              "y_pos": 44,
+              "align": "top_right",
+              "obj_text": "—",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18",
+                    "text_color": "#e8edf3"
+                  }
+                }
+              }
+            },
+            "HubRevKey": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "x_pos": 0,
+              "y_pos": 88,
+              "align": "top_left",
+              "obj_text": "Firmware",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18",
+                    "text_color": "#8b98a7"
+                  }
+                }
+              }
+            },
+            "HubRevVal": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "x_pos": 0,
+              "y_pos": 88,
+              "align": "top_right",
+              "obj_text": "—",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18",
+                    "text_color": "#e8edf3"
+                  }
+                }
+              }
+            },
+            "HubIpKey": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "x_pos": 0,
+              "y_pos": 132,
+              "align": "top_left",
+              "obj_text": "Address",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18",
+                    "text_color": "#8b98a7"
+                  }
+                }
+              }
+            },
+            "HubIpVal": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "x_pos": 0,
+              "y_pos": 132,
+              "align": "top_right",
+              "obj_text": "—",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18",
+                    "text_color": "#e8edf3"
+                  }
+                }
+              }
+            },
+            "HubLinkKey": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "x_pos": 0,
+              "y_pos": 176,
+              "align": "top_left",
+              "obj_text": "Link",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18",
+                    "text_color": "#8b98a7"
+                  }
+                }
+              }
+            },
+            "HubLinkVal": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "x_pos": 0,
+              "y_pos": 176,
+              "align": "top_right",
+              "obj_text": "—",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18",
+                    "text_color": "#f2b344"
+                  }
+                }
+              }
+            },
+            "HubUpKey": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "x_pos": 0,
+              "y_pos": 220,
+              "align": "top_left",
+              "obj_text": "Uptime",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18",
+                    "text_color": "#8b98a7"
+                  }
+                }
+              }
+            },
+            "HubUpVal": {
+              "type": "Widget",
+              "sub_type": "label",
+              "text_type": "literal",
+              "x_pos": 0,
+              "y_pos": 220,
+              "align": "top_right",
+              "obj_text": "—",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18",
+                    "text_color": "#e8edf3"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "HubFootNote": {
+          "type": "Widget",
+          "sub_type": "label",
+          "text_type": "literal",
+          "x_pos": 0,
+          "y_pos": -18,
+          "align": "bottom_mid",
+          "obj_text": "Read-only. Set by T3000.",
+          "style": {
+            "MAIN": {
+              "DEFAULT": {
+                "text_font": "lv_font_montserrat_18",
+                "text_color": "#5c6875"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

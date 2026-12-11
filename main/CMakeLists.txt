@@ -22,6 +22,7 @@ idf_component_register(		SRCS
 							"HUB_Module/hub_w5500.c"
 							"flash.c"
 							"pro_info.c"
+							"fw_rev.c"
 #							"scd40.c"
 							"store.c"
 							"led_pwm.c"
@@ -66,6 +67,12 @@ idf_component_register(		SRCS
 							"HUB_Module/a7608.c"
 							"HUB_Module/hub_gsm_status.c"
 							"HUB_Module/hub_snmp.c"
+							"HUB_Module/hub_snmp_trap.c"
+							"HUB_Module/hub_api_prom.c"
+							"HUB_Module/hub_api_bind.c"
+							"HUB_Module/hub_api_tls.c"
+							"HUB_Module/hub_history_window.c"
+							"HUB_Module/hub_senml.c"
 							"lcdTheme.c"
 							"DisHomeScreen.c"
 							"DisFonts.c"
@@ -108,6 +115,7 @@ idf_component_register(		SRCS
 						esp_http_client
 						esp_http_server
 						esp_https_ota
+						esp_https_server
 						json
 						mqtt
 						esp_netif
@@ -127,11 +135,12 @@ idf_component_register(		SRCS
 						snmp_agent
 						${IR_BLASTER_REQUIRES}
 			PRIV_REQUIRES espressif__esp_modem
-						EMBED_TXTFILES "webui/site.html" "webui/hub.html"
+						EMBED_TXTFILES "HUB_Module/api_cert.pem" "HUB_Module/api_key.pem"
+						"webui/site.html" "webui/hub.html"
 						)
 
 # Auto-include all .c files from TemcoScreen subdirectory
-file(GLOB TEMCO_SCREEN_SOURCES "TemcoScreen/*.c")
+file(GLOB TEMCO_SCREEN_SOURCES CONFIGURE_DEPENDS "TemcoScreen/*.c")
 target_sources(${COMPONENT_LIB} PRIVATE ${TEMCO_SCREEN_SOURCES})
 
 #                    		EMBED_TXTFILES ${project_dir}/server_certs/ca_cert.pem)

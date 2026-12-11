@@ -1,0 +1,324 @@
+{
+  "bg_color": "#000000",
+  "bitmaps": [
+    "backsmallarrow"
+  ],
+  "fonts": [
+    [
+      "lv_font_montserrat_12",
+      12
+    ],
+    [
+      "lv_font_montserrat_18",
+      18
+    ]
+  ],
+  "widgets": {
+    "IrSlotDetail": {
+      "children": {
+        "TitlePanel": {
+          "align": "top_mid",
+          "children": {
+            "IrDetailBack": {
+              "align": "left_mid",
+              "events": {
+                "CLICKED": {
+                  "actions": [
+                    {
+                      "action": "screen_change",
+                      "anim": "MOVE_RIGHT",
+                      "delay": 50,
+                      "screen": "ir_blaster_screen",
+                      "speed": 400
+                    }
+                  ]
+                }
+              },
+              "height": 35,
+              "img_pressed": "backsmallarrow",
+              "img_released": "backsmallarrow",
+              "obj_text": "",
+              "sub_type": "imagebutton",
+              "text_type": "literal",
+              "type": "Widget",
+              "width": 35,
+              "x_pos": 0,
+              "y_pos": 0
+            },
+            "DetailTitle": {
+              "align": "center",
+              "height": 0,
+              "obj_text": "Slot",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "text_font": "lv_font_montserrat_18"
+                  }
+                }
+              },
+              "sub_type": "label",
+              "text_type": "literal",
+              "type": "Widget",
+              "width": 0,
+              "x_pos": 20,
+              "y_pos": 0
+            }
+          },
+          "height": 40,
+          "obj_text": "",
+          "style": {
+            "MAIN": {
+              "DEFAULT": {
+                "bg_opa": 0,
+                "border_side": "bottom"
+              }
+            }
+          },
+          "sub_type": "panel",
+          "text_type": "literal",
+          "type": "Widget",
+          "width": 450,
+          "x_pos": 0,
+          "y_pos": 0
+        },
+        "DetailStatus": {
+          "align": "top_mid",
+          "height": 0,
+          "obj_text": "custom 0/10",
+          "sub_type": "label",
+          "text_type": "literal",
+          "type": "Widget",
+          "width": 440,
+          "x_pos": 0,
+          "y_pos": 44
+        },
+        "ActionRow": {
+          "align": "top_mid",
+          "children": {
+            "AddCustom": {
+              "align": "center",
+              "children": {
+                "AddCustomLabel": {
+                  "align": "center",
+                  "height": 0,
+                  "obj_text": "Add Custom",
+                  "style": {
+                    "MAIN": {
+                      "DEFAULT": {
+                        "text_color": "#09007D"
+                      }
+                    }
+                  },
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "type": "Widget",
+                  "width": 0,
+                  "x_pos": 0,
+                  "y_pos": 0
+                }
+              },
+              "height": 32,
+              "obj_text": "",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "bg_color": "#349EF9",
+                    "bg_grad_color": "#81BAEA",
+                    "bg_grad_dir": "ver",
+                    "bg_opa": 255,
+                    "radius": 12
+                  }
+                }
+              },
+              "sub_type": "button",
+              "text_type": "literal",
+              "type": "Widget",
+              "width": 130,
+              "x_pos": 0,
+              "y_pos": 0
+            },
+            "RenameSlot": {
+              "align": "center",
+              "children": {
+                "RenameSlotLabel": {
+                  "align": "center",
+                  "height": 0,
+                  "obj_text": "Rename",
+                  "style": {
+                    "MAIN": {
+                      "DEFAULT": {
+                        "text_color": "#09007D"
+                      }
+                    }
+                  },
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "type": "Widget",
+                  "width": 0,
+                  "x_pos": 0,
+                  "y_pos": 0
+                }
+              },
+              "height": 32,
+              "obj_text": "",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "bg_color": "#349EF9",
+                    "bg_grad_color": "#81BAEA",
+                    "bg_grad_dir": "ver",
+                    "bg_opa": 255,
+                    "radius": 12
+                  }
+                }
+              },
+              "sub_type": "button",
+              "text_type": "literal",
+              "type": "Widget",
+              "width": 130,
+              "x_pos": 0,
+              "y_pos": 0
+            },
+            "ClearSlot": {
+              "align": "center",
+              "children": {
+                "ClearSlotLabel": {
+                  "align": "center",
+                  "height": 0,
+                  "obj_text": "Clear slot",
+                  "style": {
+                    "MAIN": {
+                      "DEFAULT": {
+                        "text_color": "#09007D"
+                      }
+                    }
+                  },
+                  "sub_type": "label",
+                  "text_type": "literal",
+                  "type": "Widget",
+                  "width": 0,
+                  "x_pos": 0,
+                  "y_pos": 0
+                }
+              },
+              "events": {
+                "CLICKED": {
+                  "actions": [
+                    {
+                      "action": "screen_change",
+                      "anim": "MOVE_RIGHT",
+                      "delay": 50,
+                      "screen": "ir_blaster_screen",
+                      "speed": 400
+                    }
+                  ]
+                }
+              },
+              "height": 32,
+              "obj_text": "",
+              "style": {
+                "MAIN": {
+                  "DEFAULT": {
+                    "bg_color": "#349EF9",
+                    "bg_grad_color": "#81BAEA",
+                    "bg_grad_dir": "ver",
+                    "bg_opa": 255,
+                    "radius": 12
+                  }
+                }
+              },
+              "sub_type": "button",
+              "text_type": "literal",
+              "type": "Widget",
+              "width": 130,
+              "x_pos": 0,
+              "y_pos": 0
+            }
+          },
+          "flex_cross": "center",
+          "flex_flow": "row",
+          "flex_main": "center",
+          "flex_track": "center",
+          "height": 48,
+          "obj_text": "",
+          "scroll_dir": "NONE",
+          "scrollable": false,
+          "style": {
+            "MAIN": {
+              "DEFAULT": {
+                "bg_opa": 0,
+                "border_side": "none",
+                "border_width": 0,
+                "pad_all": 4,
+                "pad_column": 6,
+                "pad_row": 6
+              }
+            }
+          },
+          "sub_type": "panel",
+          "text_type": "literal",
+          "type": "Widget",
+          "width": 460,
+          "x_pos": 0,
+          "y_pos": 68
+        },
+        "KeyGrid": {
+          "align": "bottom_mid",
+          "flex_cross": "start",
+          "flex_flow": "row_wrap",
+          "flex_main": "start",
+          "flex_track": "start",
+          "height": 178,
+          "obj_text": "",
+          "scroll_dir": "VER",
+          "style": {
+            "MAIN": {
+              "DEFAULT": {
+                "bg_opa": 20,
+                "border_side": "none",
+                "border_width": 0,
+                "pad_all": 8,
+                "pad_column": 8,
+                "pad_row": 8
+              }
+            }
+          },
+          "sub_type": "panel",
+          "text_type": "literal",
+          "type": "Widget",
+          "width": 460,
+          "x_pos": 0,
+          "y_pos": -22
+        },
+        "HintLabel": {
+          "align": "bottom_right",
+          "height": 0,
+          "obj_text": "Long press custom key to rename",
+          "style": {
+            "MAIN": {
+              "DEFAULT": {
+                "text_color": "#333333",
+                "text_font": "lv_font_montserrat_12",
+                "text_opa": 200
+              }
+            }
+          },
+          "sub_type": "label",
+          "text_type": "literal",
+          "type": "Widget",
+          "width": 0,
+          "x_pos": -8,
+          "y_pos": -4
+        }
+      },
+      "height": 320,
+      "obj_text": "",
+      "sub_type": "screen",
+      "text_type": "literal",
+      "type": "Widget",
+      "width": 480,
+      "x_pos": 0,
+      "y_pos": 0
+    }
+  }
+}

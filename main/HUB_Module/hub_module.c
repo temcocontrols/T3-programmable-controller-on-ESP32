@@ -8,6 +8,10 @@
 #include "a7608.h"
 #include "hub_lte_pppos.h"
 #include "hub_network_manager.h"
+#include "hub_api_bind.h"
+#include "hub_snmp_trap.h"
+#include "hub_api_tls.h"
+#include "hub_history_window.h"
 
 static const char *TAG = "hub_module";
 
@@ -32,6 +36,34 @@ esp_err_t hub_module_init(void)
     }
 
     s_hub_module_initialized = (first_error == ESP_OK);
+
+    // Read-only API for Grafana. Started independently of the LTE result: on a
+    // wired bench the W5500 is what matters, and the API should come up anyway.
+    esp_err_t api = hub_api_bind();
+    if (api != ESP_OK) {
+        ESP_LOGW(TAG, "hub_api_bind failed: %s", esp_err_to_name(api));
+    }
+
+    // What the customer's T3000 history settings ask for, against what the flash
+    // ring can hold. One line at boot; the storage layer reads the same numbers.
+    hub_history_window_note();
+
+    // The CM5 heard traps from field devices and the hub never did, so an alarm
+    // raised between two polls was lost at the swap. Socket opens here; a decode
+    // failure only costs that datagram, never the boot.
+    esp_err_t trap = hub_snmp_trap_start();
+    if (trap != ESP_OK) {
+        ESP_LOGW(TAG, "hub_snmp_trap_start failed: %s", esp_err_to_name(trap));
+    }
+
+    // Same handlers again on 443, for a customer whose scanner refuses plain
+    // HTTP. A failure here leaves the HTTP listener untouched and must not stop
+    // the boot: Modbus and the screens do not depend on this port.
+    esp_err_t tls = hub_api_tls_start();
+    if (tls != ESP_OK) {
+        ESP_LOGW(TAG, "hub_api_tls_start failed: %s", esp_err_to_name(tls));
+    }
+
     return first_error;
 }
 

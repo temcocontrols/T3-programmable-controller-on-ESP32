@@ -32,6 +32,7 @@
 
 #include "define.h"
 #include "modbus.h"
+#include "fw_rev.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "wifi.h"
@@ -2779,7 +2780,8 @@ void Timer_task(void *pvParameters)
 	TickType_t xLastWakeTime = xTaskGetTickCount();
 	uint16_t count = 0;
 	uint16_t count_1s = 0;
-	timezone = 800;
+	/* timezone comes from NVS (read_default_from_flash); it must not be stomped
+	 * here or the Time screen's selection could never survive a reboot. */
 	Daylight_Saving_Time = 0;
 	if((Modbus.mini_type != PROJECT_HUB) && (Modbus.mini_type != PROJECT_FAN_MODULE)&&(Modbus.mini_type != PROJECT_TRANSDUCER)&&(Modbus.mini_type != PROJECT_POWER_METER)
 			&&(Modbus.mini_type != PROJECT_MULTIMETER) && (Modbus.mini_type != PROJECT_LSW_BTN) && (Modbus.mini_type != PROJECT_LSW_SENSOR) )
@@ -4861,7 +4863,7 @@ void app_main()
 	uart_init(0);
 
 #if 1
-    sprintf(debug_array,"app %u, mini_type %u, count_reboot = %u",SOFTREV,Modbus.mini_type,count_reboot);
+    snprintf(debug_array,sizeof(debug_array),"app %s, mini_type %u, count_reboot = %u",fw_rev_full(),Modbus.mini_type,count_reboot);
 	if(Modbus.mini_type == PROJECT_HUB)
 		hub_usb_serial_write((const uint8_t *)debug_array, strlen(debug_array), 20);
 	else
