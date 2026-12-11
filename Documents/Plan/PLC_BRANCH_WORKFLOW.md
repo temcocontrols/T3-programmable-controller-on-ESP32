@@ -60,6 +60,14 @@ Regards,
 Maurice
 Temco
 
+## Send record
+
+- Sent 2026-12-11 17:16 local, to chelsea@temcocontrols.com, subject
+  "HUB2 / PLC branch - project outline and how we work together".
+- Route: office relay 192.168.0.7:25. Message-ID
+  `<179698060503.41808.1841274085882158404@temcocontrols.com>`.
+- Plain-text body kept beside this note in `chelsea-email-body.txt`.
+
 ## Repo rule
 
 - All files live in the D repo first: `D:\Xdrive\T3-programmable-controller-on-ESP32`.
