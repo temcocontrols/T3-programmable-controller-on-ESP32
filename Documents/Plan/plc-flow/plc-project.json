@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-11 16:19 ",
+ "generated": "2026-12-11 17:19 ",
  "repo": "T3-programmable-controller-on-ESP32",
  "trunks": [
   {
@@ -12,8 +12,8 @@
   {
    "key": "plc",
    "label": "PLC MAIN",
-   "sha": "baf86c04",
-   "subject": "docs: prove loader layout and otadata use from T3_Bootloader source",
+   "sha": "74ceb533",
+   "subject": "docs: record Chelsea project-outline email as sent",
    "note": "HUB2 / PLC line: ESP32-S3 replaces the CM4 board"
   }
  ],
@@ -44,6 +44,286 @@
   }
  ],
  "branches": [
+  {
+   "ref": "origin/plc/main",
+   "name": "plc/main",
+   "sha": "74ceb533",
+   "date": "2026-12-11",
+   "author": "Maurice",
+   "subject": "docs: record Chelsea project-outline email as sent",
+   "owner": "maurice",
+   "target": "plc",
+   "inMaster": false,
+   "aheadMaster": 212,
+   "commits": [
+    {
+     "sha": "74ceb53",
+     "date": "2026-12-11",
+     "author": "Maurice",
+     "subject": "docs: record Chelsea project-outline email as sent",
+     "merge": false
+    },
+    {
+     "sha": "b3ad082",
+     "date": "2026-12-11",
+     "author": "Maurice",
+     "subject": "docs: PLC project flow page, movie and data snapshot for the CRM",
+     "merge": false
+    },
+    {
+     "sha": "6a91a0e",
+     "date": "2026-12-11",
+     "author": "Maurice",
+     "subject": "docs: PLC branch workflow note and Chelsea email outline",
+     "merge": false
+    },
+    {
+     "sha": "baf86c0",
+     "date": "2026-12-11",
+     "author": "Temco Agent",
+     "subject": "docs: prove loader layout and otadata use from T3_Bootloader source",
+     "merge": false
+    },
+    {
+     "sha": "fce6c23",
+     "date": "2026-12-11",
+     "author": "doubao",
+     "subject": "layout: match the Temco custom bootloader, app lives in ota_0 at 0x120000",
+     "merge": false
+    },
+    {
+     "sha": "96249cd",
+     "date": "2026-12-11",
+     "author": "doubao",
+     "subject": "Merge remote-tracking branch 'z/chelsea' into plc/hub2-integration",
+     "merge": true
+    },
+    {
+     "sha": "1d9375b",
+     "date": "2026-12-11",
+     "author": "doubao",
+     "subject": "fix(web): one /status handler, plus full-flash and manifest tools",
+     "merge": false
+    },
+    {
+     "sha": "6d6b812",
+     "date": "2026-12-11",
+     "author": "Temco Agent",
+     "subject": "docs: repo storage rule and hub2 gap status after the branch merge",
+     "merge": false
+    },
+    {
+     "sha": "59fd47f",
+     "date": "2026-12-11",
+     "author": "Temco Agent",
+     "subject": "Merge branch 'plc/hw-dashboard' into plc/hub2-integration",
+     "merge": true
+    },
+    {
+     "sha": "a3fd9a8",
+     "date": "2026-12-11",
+     "author": "Temco Agent",
+     "subject": "Merge branch 'plc/integration' into plc/hub2-integration",
+     "merge": true
+    },
+    {
+     "sha": "2752846",
+     "date": "2026-12-11",
+     "author": "Temco Agent",
+     "subject": "build: checkpoint sdkconfig and dependencies lock after first successful hub2 build",
+     "merge": false
+    },
+    {
+     "sha": "5552f85",
+     "date": "2026-12-11",
+     "author": "Temco Agent",
+     "subject": "hub2: five-page web UI, SD trend store, boot-time HTTP start, ISP-compatible partition table",
+     "merge": false
+    },
+    {
+     "sha": "fa96d50",
+     "date": "2026-12-08",
+     "author": "TemcoChelsea",
+     "subject": "Add bacnet_link_glue for NEW_IO buffer binding",
+     "merge": false
+    },
+    {
+     "sha": "319e4bf",
+     "date": "2026-12-08",
+     "author": "TemcoChelsea",
+     "subject": "add led test code",
+     "merge": false
+    },
+    {
+     "sha": "32a8538",
+     "date": "2026-12-08",
+     "author": "TemcoChelsea",
+     "subject": "Update TSTAT11 schematic",
+     "merge": false
+    },
+    {
+     "sha": "bb3fb4d",
+     "date": "2026-12-07",
+     "author": "TemcoBotfarm",
+     "subject": "plc: start the web server on a wired hub",
+     "merge": false
+    },
+    {
+     "sha": "404040e",
+     "date": "2026-12-07",
+     "author": "TemcoBotfarm",
+     "subject": "plc: trendlog ring to 16 MB, 91 days at 8 points",
+     "merge": false
+    },
+    {
+     "sha": "1326018",
+     "date": "2026-12-07",
+     "author": "TemcoBotfarm",
+     "subject": "plc: record the three later branches in the integration note",
+     "merge": false
+    }
+   ]
+  },
+  {
+   "ref": "z/plc/main",
+   "name": "plc/main",
+   "sha": "74ceb533",
+   "date": "2026-12-11",
+   "author": "Maurice",
+   "subject": "docs: record Chelsea project-outline email as sent",
+   "owner": "maurice",
+   "target": "plc",
+   "inMaster": false,
+   "aheadMaster": 212,
+   "commits": [
+    {
+     "sha": "74ceb53",
+     "date": "2026-12-11",
+     "author": "Maurice",
+     "subject": "docs: record Chelsea project-outline email as sent",
+     "merge": false
+    },
+    {
+     "sha": "b3ad082",
+     "date": "2026-12-11",
+     "author": "Maurice",
+     "subject": "docs: PLC project flow page, movie and data snapshot for the CRM",
+     "merge": false
+    },
+    {
+     "sha": "6a91a0e",
+     "date": "2026-12-11",
+     "author": "Maurice",
+     "subject": "docs: PLC branch workflow note and Chelsea email outline",
+     "merge": false
+    },
+    {
+     "sha": "baf86c0",
+     "date": "2026-12-11",
+     "author": "Temco Agent",
+     "subject": "docs: prove loader layout and otadata use from T3_Bootloader source",
+     "merge": false
+    },
+    {
+     "sha": "fce6c23",
+     "date": "2026-12-11",
+     "author": "doubao",
+     "subject": "layout: match the Temco custom bootloader, app lives in ota_0 at 0x120000",
+     "merge": false
+    },
+    {
+     "sha": "96249cd",
+     "date": "2026-12-11",
+     "author": "doubao",
+     "subject": "Merge remote-tracking branch 'z/chelsea' into plc/hub2-integration",
+     "merge": true
+    },
+    {
+     "sha": "1d9375b",
+     "date": "2026-12-11",
+     "author": "doubao",
+     "subject": "fix(web): one /status handler, plus full-flash and manifest tools",
+     "merge": false
+    },
+    {
+     "sha": "6d6b812",
+     "date": "2026-12-11",
+     "author": "Temco Agent",
+     "subject": "docs: repo storage rule and hub2 gap status after the branch merge",
+     "merge": false
+    },
+    {
+     "sha": "59fd47f",
+     "date": "2026-12-11",
+     "author": "Temco Agent",
+     "subject": "Merge branch 'plc/hw-dashboard' into plc/hub2-integration",
+     "merge": true
+    },
+    {
+     "sha": "a3fd9a8",
+     "date": "2026-12-11",
+     "author": "Temco Agent",
+     "subject": "Merge branch 'plc/integration' into plc/hub2-integration",
+     "merge": true
+    },
+    {
+     "sha": "2752846",
+     "date": "2026-12-11",
+     "author": "Temco Agent",
+     "subject": "build: checkpoint sdkconfig and dependencies lock after first successful hub2 build",
+     "merge": false
+    },
+    {
+     "sha": "5552f85",
+     "date": "2026-12-11",
+     "author": "Temco Agent",
+     "subject": "hub2: five-page web UI, SD trend store, boot-time HTTP start, ISP-compatible partition table",
+     "merge": false
+    },
+    {
+     "sha": "fa96d50",
+     "date": "2026-12-08",
+     "author": "TemcoChelsea",
+     "subject": "Add bacnet_link_glue for NEW_IO buffer binding",
+     "merge": false
+    },
+    {
+     "sha": "319e4bf",
+     "date": "2026-12-08",
+     "author": "TemcoChelsea",
+     "subject": "add led test code",
+     "merge": false
+    },
+    {
+     "sha": "32a8538",
+     "date": "2026-12-08",
+     "author": "TemcoChelsea",
+     "subject": "Update TSTAT11 schematic",
+     "merge": false
+    },
+    {
+     "sha": "bb3fb4d",
+     "date": "2026-12-07",
+     "author": "TemcoBotfarm",
+     "subject": "plc: start the web server on a wired hub",
+     "merge": false
+    },
+    {
+     "sha": "404040e",
+     "date": "2026-12-07",
+     "author": "TemcoBotfarm",
+     "subject": "plc: trendlog ring to 16 MB, 91 days at 8 points",
+     "merge": false
+    },
+    {
+     "sha": "1326018",
+     "date": "2026-12-07",
+     "author": "TemcoBotfarm",
+     "subject": "plc: record the three later branches in the integration note",
+     "merge": false
+    }
+   ]
+  },
   {
    "ref": "z/plc/hub2-integration",
    "name": "plc/hub2-integration",
@@ -1020,6 +1300,146 @@
      "date": "2026-10-26",
      "author": "bhavikp-electrobit",
      "subject": "Merge branch 'Bhavik-Tstate-11' into DynamicUI_Tstat11",
+     "merge": true
+    }
+   ]
+  },
+  {
+   "ref": "z/chelsea-ESPS3",
+   "name": "chelsea-ESPS3",
+   "sha": "32a8538b",
+   "date": "2026-12-08",
+   "author": "TemcoChelsea",
+   "subject": "Update TSTAT11 schematic",
+   "owner": "chelsea",
+   "target": "master",
+   "inMaster": false,
+   "aheadMaster": 122,
+   "commits": [
+    {
+     "sha": "32a8538",
+     "date": "2026-12-08",
+     "author": "TemcoChelsea",
+     "subject": "Update TSTAT11 schematic",
+     "merge": false
+    },
+    {
+     "sha": "e900a25",
+     "date": "2026-12-01",
+     "author": "temco_lijun",
+     "subject": "Merge pull request #51 from temcocontrols/HubDocument",
+     "merge": true
+    },
+    {
+     "sha": "6451e4a",
+     "date": "2026-11-25",
+     "author": "bhavikp-electrobit",
+     "subject": "Add detailed troubleshooting steps for WireGuard communication in the guide",
+     "merge": false
+    },
+    {
+     "sha": "1d119ce",
+     "date": "2026-11-25",
+     "author": "bhavikp-electrobit",
+     "subject": "Add SSH key files for temco hub relay",
+     "merge": false
+    },
+    {
+     "sha": "9fd787b",
+     "date": "2026-11-24",
+     "author": "bhavikp-electrobit",
+     "subject": "Merge pull request #48 from temcocontrols/IR_Blaster",
+     "merge": true
+    },
+    {
+     "sha": "0df6699",
+     "date": "2026-11-24",
+     "author": "bhavikp-electrobit",
+     "subject": "Solve firmware update issue and add conditional dynamic display API management for TSTAT11",
+     "merge": false
+    },
+    {
+     "sha": "e43084d",
+     "date": "2026-11-06",
+     "author": "bhavikp-electrobit",
+     "subject": "Updated Unit test.",
+     "merge": false
+    },
+    {
+     "sha": "c042796",
+     "date": "2026-11-06",
+     "author": "bhavikp-electrobit",
+     "subject": "Add new functions for handling time and touch configuration, improve error handling in PCF time sync",
+     "merge": false
+    },
+    {
+     "sha": "da929fe",
+     "date": "2026-11-06",
+     "author": "bhavikp-electrobit",
+     "subject": "Enhance IR Blaster UI and Main Menu Layout",
+     "merge": false
+    },
+    {
+     "sha": "8d2faf1",
+     "date": "2026-11-04",
+     "author": "bhavikp-electrobit",
+     "subject": "Add prints for debug.",
+     "merge": false
+    },
+    {
+     "sha": "b9031c1",
+     "date": "2026-11-02",
+     "author": "bhavikp-electrobit",
+     "subject": "Add IR Blaster functionality for TSTAT11",
+     "merge": false
+    },
+    {
+     "sha": "f5b521f",
+     "date": "2026-10-28",
+     "author": "bhavikp-electrobit",
+     "subject": "Merge pull request #46 from temcocontrols/DynamicUI_Tstat11",
+     "merge": true
+    },
+    {
+     "sha": "0091621",
+     "date": "2026-10-28",
+     "author": "bhavikp-electrobit",
+     "subject": "Remove unused code to reduce  flash size.",
+     "merge": false
+    },
+    {
+     "sha": "4948b8f",
+     "date": "2026-10-28",
+     "author": "bhavikp-electrobit",
+     "subject": "Merge pull request #45 from temcocontrols/DynamicUI_Tstat11",
+     "merge": true
+    },
+    {
+     "sha": "8d2e7d4",
+     "date": "2026-10-27",
+     "author": "bhavikp-electrobit",
+     "subject": "Resolved lint issues.",
+     "merge": false
+    },
+    {
+     "sha": "5b89bba",
+     "date": "2026-10-26",
+     "author": "bhavikp-electrobit",
+     "subject": "Resolved build and Unit test error",
+     "merge": false
+    },
+    {
+     "sha": "e80726d",
+     "date": "2026-10-26",
+     "author": "bhavikp-electrobit",
+     "subject": "Merge branch 'Bhavik-Tstate-11' into DynamicUI_Tstat11",
+     "merge": true
+    },
+    {
+     "sha": "dfb2806",
+     "date": "2026-10-21",
+     "author": "temco_lijun",
+     "subject": "Merge pull request #43 from temcocontrols/modem-tstat11-merge",
      "merge": true
     }
    ]
@@ -7310,7 +7730,7 @@
   },
   {
    "label": "05 Dec",
-   "count": 71
+   "count": 74
   }
  ]
 }
