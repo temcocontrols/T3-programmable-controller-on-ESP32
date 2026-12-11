@@ -22,6 +22,14 @@ void ui_json_bind_prune_invalid(void);
 /* Point ui_<name>/uic_<name> at obj; returns true when at least one slot matched. */
 bool ui_json_bind_apply(const char *name, lv_obj_t *obj);
 
+/* True when this SquareLine design name is in the live-value table. */
+bool ui_json_bind_known(const char *name);
+
+/* Factory geometry → original design name (unique hits only). Hub rename
+ * keeps live values when x/y/size/type still match DefaultScreens. */
+const char *ui_json_bind_name_from_geom(const char *screen, const char *sub,
+                                        int x, int y, int w, int h);
+
 size_t ui_json_bind_count(void);
 
 /* The compiled object this design name maps to (captured at boot), so the

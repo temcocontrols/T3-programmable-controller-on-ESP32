@@ -24,6 +24,9 @@ void ui_IrSlotDetail_screen_destroy(void);
 void ui_IrSlotDetail_refresh(void);
 void ui_IrSlotDetail_set_slot(uint8_t slot);
 
+/* JSON Slot0..Slot9 click: user_data is the slot index. */
+void ui_ir_json_slot_clicked(lv_event_t *e);
+
 #ifdef __cplusplus
 }
 #endif

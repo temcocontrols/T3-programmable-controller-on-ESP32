@@ -20,6 +20,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -345,6 +346,7 @@ static int s_dirty_n;
 static char s_goto[40];
 static volatile bool s_goto_req;
 static char s_current[40];
+static char s_building[40];  /* screen name while build_children is running */
 static char s_error[96];
 static lv_obj_t *s_wait_scr;
 static TickType_t s_last_nav;   /* when the user last navigated (prewarm gate) */
@@ -352,9 +354,9 @@ static volatile TickType_t s_service_tick;  /* last time the renderer loop ran *
 
 static void watchdog_cb(void *arg);   /* esp_timer, defined below */
 
-/* navigate() in JSON mode never takes longer than this: the target screen is
- * already built (prewarm), so the slide is the only remaining delay */
-#define JSON_NAV_MAX_MS 180
+/* MOVE of two full 480x320 screens was the jerky 500/1000 ms path. OVER only
+ * slides the incoming screen; cap keeps a long hub value from stalling LVGL. */
+#define JSON_NAV_MAX_MS 400
 
 /* screens still to be built ahead of time (see prewarm_service) */
 #define PREWARM_MAX 24
@@ -388,6 +390,56 @@ static bool jbool(const cJSON *o, const char *k)
     if (cJSON_IsBool(v)) return cJSON_IsTrue(v);
     if (cJSON_IsNumber(v)) return v->valueint != 0;
     return false;
+}
+
+/* Hub rename changes the JSON key. bind / bind_name / expression / id keep
+ * the SquareLine name; geometry from DefaultScreens is the fallback. */
+static const char *widget_bind_name(const cJSON *w)
+{
+    if (!w) return NULL;
+    const char *b = jstr(w, "bind");
+    if (b && b[0]) return b;
+    b = jstr(w, "bind_name");
+    if (b && b[0]) return b;
+    const char *tt = jstr(w, "text_type");
+    if (tt && !strcmp(tt, "expression")) {
+        b = jstr(w, "expression");
+        if (b && b[0]) return b;
+    }
+    b = jstr(w, "id");
+    if (b && b[0] && (ui_json_bind_known(b) || ui_json_events_lookup(b))) return b;
+    return w->string;
+}
+
+static bool name_has_firmware(const char *n)
+{
+    return n && n[0] && (ui_json_bind_known(n) || ui_json_events_lookup(n));
+}
+
+static const char *resolve_live_name(const cJSON *w, const char *sub)
+{
+    const char *n = widget_bind_name(w);
+    if (name_has_firmware(n)) return n;
+    if (w && name_has_firmware(w->string)) return w->string;
+    const char *g = ui_json_bind_name_from_geom(
+        s_building, sub ? sub : "",
+        jint(w, "x_pos", 0), jint(w, "y_pos", 0),
+        jint(w, "width", 0), jint(w, "height", 0));
+    return g ? g : n;
+}
+
+static bool name_is_sch_automan(const char *name)
+{
+    if (!name || strncmp(name, "SchAutoMan", 10) != 0) return false;
+    const char *p = name + 10;
+    return *p >= '0' && *p <= '9';
+}
+
+static int slot_index_from_name(const char *n)
+{
+    if (!n || strncmp(n, "Slot", 4) != 0) return -1;
+    if (n[4] < '0' || n[4] > '9' || n[5]) return -1;
+    return n[4] - '0';
 }
 
 static lv_color_t parse_color(const char *s)
@@ -625,19 +677,114 @@ static lv_obj_t *build_screen(const char *name);
 static void settle_content(lv_obj_t *scr);
 static lv_obj_t *find_named(lv_obj_t *scope, const char *name);
 
-static void settle_timer_cb(lv_timer_t *t)
-{
-    lv_obj_t *scr = (lv_obj_t *)lv_timer_get_user_data(t);
-    if (scr && lv_obj_is_valid(scr)) settle_content(scr);
-}
-
-static void stop_anims(lv_obj_t *obj)
+static void reset_motion(lv_obj_t *obj)
 {
     if (!obj || !lv_obj_is_valid(obj)) return;
     lv_anim_delete(obj, NULL);
+    lv_obj_set_style_translate_x(obj, 0, 0);
+    lv_obj_set_style_translate_y(obj, 0, 0);
+    lv_obj_set_style_opa(obj, LV_OPA_COVER, 0);
     uint32_t n = lv_obj_get_child_count(obj);
     for (uint32_t i = 0; i < n; i++) {
-        stop_anims(lv_obj_get_child(obj, i));
+        reset_motion(lv_obj_get_child(obj, i));
+    }
+}
+
+/* MOVE paints both screens every frame; OVER slides the new one over a still
+ * outgoing screen, which is the cheap path on this panel. */
+static int json_nav_anim(int anim)
+{
+    if (anim == LV_SCREEN_LOAD_ANIM_MOVE_LEFT) return LV_SCREEN_LOAD_ANIM_OVER_LEFT;
+    if (anim == LV_SCREEN_LOAD_ANIM_MOVE_RIGHT) return LV_SCREEN_LOAD_ANIM_OVER_RIGHT;
+    if (anim == LV_SCREEN_LOAD_ANIM_MOVE_TOP) return LV_SCREEN_LOAD_ANIM_OVER_TOP;
+    if (anim == LV_SCREEN_LOAD_ANIM_MOVE_BOTTOM) return LV_SCREEN_LOAD_ANIM_OVER_BOTTOM;
+    return anim;
+}
+
+static void intro_set_opa(void *obj, int32_t v)
+{
+    lv_obj_set_style_opa((lv_obj_t *)obj, (lv_opa_t)v, 0);
+}
+
+static void intro_set_tx(void *obj, int32_t v)
+{
+    lv_obj_set_style_translate_x((lv_obj_t *)obj, v, 0);
+}
+
+static void intro_set_ty(void *obj, int32_t v)
+{
+    lv_obj_set_style_translate_y((lv_obj_t *)obj, v, 0);
+}
+
+static void intro_play(lv_obj_t *o, int32_t dx, int32_t dy, uint32_t delay, uint32_t dur)
+{
+    if (!o || !lv_obj_is_valid(o)) return;
+    lv_anim_delete(o, NULL);
+    lv_obj_set_style_opa(o, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_translate_x(o, dx, 0);
+    lv_obj_set_style_translate_y(o, dy, 0);
+
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, o);
+    lv_anim_set_time(&a, dur);
+    lv_anim_set_delay(&a, delay);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+
+    lv_anim_set_exec_cb(&a, intro_set_opa);
+    lv_anim_set_values(&a, 0, LV_OPA_COVER);
+    lv_anim_start(&a);
+
+    if (dx) {
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, o);
+        lv_anim_set_time(&a, dur);
+        lv_anim_set_delay(&a, delay);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_set_exec_cb(&a, intro_set_tx);
+        lv_anim_set_values(&a, dx, 0);
+        lv_anim_start(&a);
+    }
+    if (dy) {
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, o);
+        lv_anim_set_time(&a, dur);
+        lv_anim_set_delay(&a, delay);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_set_exec_cb(&a, intro_set_ty);
+        lv_anim_set_values(&a, dy, 0);
+        lv_anim_start(&a);
+    }
+}
+
+/* SquareLine intros wrote absolute y/height/x and fought JSON layout. These
+ * only use translate + opacity, so rest geometry stays the design's. */
+static void json_intro_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_SCREEN_LOADED) return;
+    const char *name = s_current;
+    if (!strcmp(name, "home_screen")) {
+        intro_play(ui_TemperatureContainer, 0, 18, 0, 260);
+        intro_play(ui_RunTime, 0, 18, 40, 260);
+        intro_play(ui_WifiSymb, 0, 18, 80, 260);
+        intro_play(ui_HumidityContainer, 0, 18, 80, 260);
+        intro_play(ui_RightBtn, -36, 0, 80, 240);
+        intro_play(ui_FanButton, 36, 0, 80, 240);
+        intro_play(ui_ModeBtn, -36, 0, 80, 240);
+    } else if (!strcmp(name, "main_menu")) {
+        intro_play(ui_Button1, -36, 0, 0, 220);
+        intro_play(ui_Button2, 36, 0, 0, 220);
+        intro_play(ui_Button3, -36, 0, 40, 220);
+        intro_play(ui_Button4, 36, 0, 40, 220);
+        intro_play(ui_Button5, -36, 0, 80, 220);
+        intro_play(ui_Button8, 36, 0, 80, 220);
+        intro_play(ui_Button6, -36, 0, 120, 220);
+#if DDNS
+        intro_play(ui_Button7, 36, 0, 120, 220);
+#endif
+        intro_play(ui_BackButton, -36, 0, 120, 220);
+        intro_play(ui_Panel2, 36, 0, 120, 220);
+        intro_play(ui_CalenderBtn, -36, 0, 120, 220);
     }
 }
 
@@ -650,14 +797,14 @@ static void navigate(const char *name, int anim, int speed)
         return;
     }
     lv_obj_t *cur = lv_screen_active();
-    if (cur && cur != scr) stop_anims(cur);
-    lv_screen_load_anim(scr, (lv_screen_load_anim_t)anim, (uint32_t)speed, 0, false);
-    /* Resolving the content-sized placements needs a full layout pass, which
-     * costs up to a second on the big screens.  Defer it to the next frame so
-     * the transition starts immediately; the widgets settle ~16 ms later. */
-    lv_timer_t *st = lv_timer_create(settle_timer_cb, 1, scr);
-    if (st) lv_timer_set_repeat_count(st, 1);
-    else settle_content(scr);
+    if (cur && cur != scr) reset_motion(cur);
+    /* Prewarm already laid this screen out. Do not settle during the slide. */
+    settle_content(scr);
+    int a = json_nav_anim(anim);
+    int spd = speed;
+    if (a != LV_SCREEN_LOAD_ANIM_NONE && spd <= 0) spd = 280;
+    if (spd > JSON_NAV_MAX_MS) spd = JSON_NAV_MAX_MS;
+    lv_screen_load_anim(scr, (lv_screen_load_anim_t)a, (uint32_t)spd, 0, false);
     set_current(name);
     s_last_nav = xTaskGetTickCount();
 }
@@ -1132,6 +1279,11 @@ static lv_obj_t *create_widget(lv_obj_t *parent, const char *sub, const cJSON *w
             lv_label_set_text(l, txt);
             lv_obj_center(l);
         }
+        /* SquareLine Auto/Man is CHECKABLE; JSON does not export that flag.
+         * Without it the handler always reads unchecked and never stores MANUAL. */
+        if (name_is_sch_automan(w->string) || name_is_sch_automan(widget_bind_name(w))) {
+            lv_obj_add_flag(o, LV_OBJ_FLAG_CHECKABLE);
+        }
     } else if (!strcmp(sub, "textarea")) {
         o = lv_textarea_create(parent);
         const char *txt = jstr(w, "obj_text");
@@ -1144,7 +1296,8 @@ static lv_obj_t *create_widget(lv_obj_t *parent, const char *sub, const cJSON *w
         /* The JSON export omits accepted_chars / max_length, but they matter:
            e.g. the runtime writes " 21.0" and Arial80 has no space glyph, so
            only the design's accepted_chars stops a tofu box being drawn. */
-        const ui_json_input_t *in = ui_json_input_lookup(w->string);
+        const ui_json_input_t *in = ui_json_input_lookup(resolve_live_name(w, sub));
+        if (!in) in = ui_json_input_lookup(w->string);
         if (in) {
             if (in->accepted && in->accepted[0]) lv_textarea_set_accepted_chars(o, in->accepted);
             if (in->max_length > 0) lv_textarea_set_max_length(o, in->max_length);
@@ -1256,10 +1409,13 @@ static bool name_is_handler_resolved(const char *name)
     static const char *const names[] = {
         "wg_enable", "wg_local", "wg_peer", "wg_port", "wg_status",
         "ddns_enable", "ddns_status",
+        "StatusLabel", "DetailTitle", "DetailStatus", "KeyGrid",
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         if (!strcmp(names[i], name)) return true;
     }
+    /* Slot0Label .. Slot9Label — IR refresh writes these by name */
+    if (!strncmp(name, "Slot", 4) && strstr(name, "Label")) return true;
     return false;
 }
 
@@ -1473,6 +1629,20 @@ static void bind_events(lv_obj_t *o, const cJSON *w, bool bridged)
             }
 
             if (!strcmp(act, "screen_change")) {
+                /* Compiled IR handlers already ui_json_render_goto() after
+                 * their own work (set slot / cancel learn / clear). Running
+                 * JSON nav as well would load the destination twice. */
+                const char *wn = w->string ? w->string : "";
+                const char *bn = widget_bind_name(w);
+                if (slot_index_from_name(wn) >= 0 || slot_index_from_name(bn) >= 0) {
+                    continue;
+                }
+                if (!strcmp(wn, "IrBack") || !strcmp(wn, "IrDetailBack") ||
+                    !strcmp(wn, "ClearSlot") ||
+                    (bn && (!strcmp(bn, "IrBack") || !strcmp(bn, "IrDetailBack") ||
+                             !strcmp(bn, "ClearSlot")))) {
+                    continue;
+                }
                 const char *target = jstr(a, "screen");
                 if (!target || !target[0]) continue;
 
@@ -1480,9 +1650,7 @@ static void bind_events(lv_obj_t *o, const cJSON *w, bool bridged)
                 if (!r) continue;
                 snprintf(r->name, sizeof(r->name), "%s", target);
                 r->anim = parse_anim(jstr(a, "anim"));
-                /* the design asks for 500 ms transitions; in JSON mode the
-                 * screen is already built, so a shorter slide feels immediate
-                 * without changing the design files */
+                /* navigate() remaps MOVE to OVER and caps the duration */
                 int speed = jint(a, "speed", 0);
                 if (speed > JSON_NAV_MAX_MS) speed = JSON_NAV_MAX_MS;
                 r->speed = speed;
@@ -1545,10 +1713,16 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
         lv_obj_t *o = create_widget(parent, sub, w);
         if (!o) continue;
 
-        /* the design name is the JSON object key; when the runtime code knows it
-         * (ui_<Name>/uic_<Name>) point those globals at this object instead */
-        ui_json_bind_apply(w->string, o);
+        const char *live = resolve_live_name(w, sub);
+        /* JSON key may be a hub rename; live is the SquareLine name. */
+        ui_json_bind_apply(live, o);
+        if (w->string && live && strcmp(w->string, live) != 0) {
+            ui_json_bind_apply(w->string, o);
+        }
         register_name(w->string, o);
+        if (live && live[0] && (!w->string || strcmp(w->string, live) != 0)) {
+            register_name(live, o);
+        }
 
         if (jbool(w, "no_default_style")) lv_obj_remove_style_all(o);
         if (jbool(w, "hidden")) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
@@ -1564,7 +1738,7 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
             /* hub/export may put text_font on the widget itself, not in style */
             apply_style_props(o, w, LV_PART_MAIN | LV_STATE_DEFAULT);
         }
-        inherit_flags(o, w->string);
+        inherit_flags(o, live ? live : w->string);
         apply_flex(o, w);
 
         const bool one_line_ta = !strcmp(sub, "textarea") && jbool(w, "one_line");
@@ -1631,7 +1805,8 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
         }
         if (!strcmp(sub, "keyboard")) queue_keyboard_link(lv_obj_get_screen(o), o, jstr(w, "textarea"));
 
-        const bool bridged = ui_json_events_lookup(w->string) != NULL;
+        const bool bridged = ui_json_events_lookup(live) != NULL ||
+                             ui_json_events_lookup(w->string) != NULL;
         bind_events(o, w, bridged);
 
         const cJSON *kids = cJSON_GetObjectItem(w, "children");
@@ -1643,7 +1818,7 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
              * keyboard and hide the LVGL caret. */
             if (json_flag_is_false(w, "clickable") || json_flag_is_false(w, "click_focusable")) {
                 hide_textarea_caret(o);
-                watch_focus(w->string, o);
+                watch_focus(live ? live : w->string, o);
             } else {
                 lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
                 lv_obj_add_event_cb(o, textarea_clicked_cb, LV_EVENT_CLICKED, NULL);
@@ -1665,7 +1840,14 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
         }
 
         /* compiled behaviour for this design name (save/apply/scan/set mode…) */
-        bridge_attach(o, w->string);
+        bridge_attach(o, live);
+        if (!ui_json_events_lookup(live) && w->string) bridge_attach(o, w->string);
+        int slot_i = slot_index_from_name(live);
+        if (slot_i < 0) slot_i = slot_index_from_name(w->string);
+        if (slot_i >= 0) {
+            lv_obj_add_event_cb(o, ui_ir_json_slot_clicked, LV_EVENT_CLICKED,
+                                (void *)(uintptr_t)slot_i);
+        }
         apply_json_flags(o, w);
 
 #if UI_JSON_DEBUG_LAYOUT
@@ -1689,6 +1871,7 @@ static lv_obj_t *build_screen(const char *name)
         ESP_LOGE(TAG, "screen %s: invalid JSON", name);
         return NULL;
     }
+    snprintf(s_building, sizeof(s_building), "%s", name);
 
     lv_obj_t *scr = lv_obj_create(NULL);
     if (!scr) {
@@ -1742,6 +1925,7 @@ static lv_obj_t *build_screen(const char *name)
         bind_events(scr, top, ui_json_events_lookup(top->string) != NULL);
         bridge_attach(scr, top->string);
     }
+    lv_obj_add_event_cb(scr, json_intro_cb, LV_EVENT_SCREEN_LOADED, NULL);
 
     /* Position everything whose place depends on a measured size.  Doing it here
      * rather than after the screen is shown means the *prewarmed* screens are
@@ -1750,6 +1934,7 @@ static lv_obj_t *build_screen(const char *name)
      * deployed set (holiday_calender, wireguard, ddns) rendered their
      * content-sized labels at the parent's origin. */
     cJSON_Delete(root);
+    s_building[0] = '\0';
     settle_content(scr);
     ESP_LOGI(TAG, "built screen %s", name);
 #if UI_JSON_DEBUG_LAYOUT
