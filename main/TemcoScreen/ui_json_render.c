@@ -35,6 +35,7 @@
 #include "lvgl.h"
 #include "misc/cache/instance/lv_image_cache.h"
 #include "misc/cache/instance/lv_image_header_cache.h"
+#include "libs/lodepng/lodepng.h"
 #include "ui.h"
 #include "screen_transaction.h"
 #include "screen_deploy_api.h"
@@ -189,6 +190,7 @@ static scr_cache_t s_screens[MAX_SCREENS];
 static int s_screen_count;
 static img_cache_t s_images[MAX_IMAGES];
 static int s_image_count;
+static lv_obj_t *s_wallpaper_img;
 static named_obj_t s_named[MAX_NAMED_OBJS];
 static int s_named_count;
 static bool s_named_overflow;
@@ -630,9 +632,9 @@ static void set_current(const char *n)
 
 /* ---------- images ---------- */
 
-/* SquareLine assets are RGB565 in flash. JSON src names match these; using
- * them avoids lodepng on every MOVE_LEFT frame (that is what made the slide
- * look torn next to the compiled UI). Hub-only images still decode from PNG. */
+/* SquareLine assets are RGB565 in flash. Used when the hub has not uploaded
+ * a replacement of the same name. "background" is hub-first so a global
+ * wallpaper override does not require painting every screen. */
 static lv_image_dsc_t *firmware_image(const char *name)
 {
     static const struct {
@@ -669,32 +671,30 @@ static lv_image_dsc_t *firmware_image(const char *name)
     return NULL;
 }
 
-static lv_image_dsc_t *get_image(const char *name)
+static bool is_wallpaper_name(const char *name)
 {
-    if (!name || !name[0]) return NULL;
-    lv_image_dsc_t *fw = firmware_image(name);
-    if (fw) return fw;
-    for (int i = 0; i < s_image_count; i++) {
-        if (!strcmp(s_images[i].name, name)) return &s_images[i].dsc;
-    }
-    if (s_image_count >= MAX_IMAGES) return NULL;
+    return name && (!strcmp(name, "background") || !strcmp(name, "ui_img_background"));
+}
 
+/* Decode hub PNG once to RGB565 in PSRAM. RAW PNG + a 32 KB LVGL cache cannot
+ * hold a 480x320 frame, so every draw (and every MOVE strip) ran lodepng. */
+static bool load_hub_png(const char *name, img_cache_t *e)
+{
     char *buf = NULL;
     size_t len = 0;
     if (screen_txn_read_active("images", name, &buf, &len) != ESP_OK || !buf) {
-        ESP_LOGW(TAG, "image %s not readable", name);
-        return NULL;
+        return false;
     }
 
     cJSON *root = cJSON_ParseWithLength(buf, len);
     free(buf);
-    if (!root) return NULL;
+    if (!root) return false;
 
     const char *b64 = jstr(root, "png_base64");
     if (!b64) b64 = jstr(root, "data_base64");
     if (!b64) {
         cJSON_Delete(root);
-        return NULL;
+        return false;
     }
 
     size_t b64len = strlen(b64);
@@ -702,7 +702,7 @@ static lv_image_dsc_t *get_image(const char *name)
     int rc = mbedtls_base64_decode(NULL, 0, &png_len, (const unsigned char *)b64, b64len);
     if (rc != 0 && rc != MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL) {
         cJSON_Delete(root);
-        return NULL;
+        return false;
     }
 
     unsigned char *png = malloc(png_len + 1);
@@ -711,23 +711,91 @@ static lv_image_dsc_t *get_image(const char *name)
         mbedtls_base64_decode(png, png_len, &written, (const unsigned char *)b64, b64len) != 0) {
         free(png);
         cJSON_Delete(root);
-        return NULL;
+        return false;
     }
     cJSON_Delete(root);
 
-    /* Keep the PNG bytes in the descriptor; LVGL's LODEPNG decoder is selected
-     * by the PNG signature and the result is held in the image cache. */
-    img_cache_t *e = &s_images[s_image_count];
+    unsigned w = 0, h = 0;
+    /* LVGL's lodepng is patched: decode32 returns an lv_draw_buf_t*, not packed RGBA. */
+    lv_draw_buf_t *decoded = NULL;
+    unsigned err = lodepng_decode32((unsigned char **)&decoded, &w, &h, png, written);
+    free(png);
+    if (err || !decoded || !decoded->data || w == 0 || h == 0) {
+        if (decoded) lv_draw_buf_destroy(decoded);
+        ESP_LOGW(TAG, "image %s: png decode failed (%u)", name, err);
+        return false;
+    }
+
+    const uint32_t src_stride = decoded->header.stride ? decoded->header.stride : (w * 4U);
+    const size_t rgb_bytes = (size_t)w * (size_t)h * sizeof(uint16_t);
+    uint16_t *rgb = heap_caps_malloc(rgb_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!rgb) rgb = malloc(rgb_bytes);
+    if (!rgb) {
+        lv_draw_buf_destroy(decoded);
+        ESP_LOGW(TAG, "image %s: no RAM for %ux%u RGB565", name, w, h);
+        return false;
+    }
+
+    const uint8_t *src_base = decoded->data;
+    for (unsigned y = 0; y < h; y++) {
+        const uint8_t *row = src_base + (size_t)y * src_stride;
+        uint16_t *dst = rgb + (size_t)y * w;
+        for (unsigned x = 0; x < w; x++) {
+            const uint8_t r = row[x * 4U + 0];
+            const uint8_t g = row[x * 4U + 1];
+            const uint8_t b = row[x * 4U + 2];
+            dst[x] = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+        }
+    }
+    lv_draw_buf_destroy(decoded);
+
     memset(e, 0, sizeof(*e));
     snprintf(e->name, sizeof(e->name), "%s", name);
-    e->pixels = png;
+    e->pixels = rgb;
     e->dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    e->dsc.header.cf = LV_COLOR_FORMAT_RAW;
-    e->dsc.data_size = (uint32_t)written;
-    e->dsc.data = png;
-    s_image_count++;
+    e->dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+    e->dsc.header.w = (uint32_t)w;
+    e->dsc.header.h = (uint32_t)h;
+    e->dsc.header.stride = (uint32_t)w * (uint32_t)sizeof(uint16_t);
+    e->dsc.data_size = (uint32_t)rgb_bytes;
+    e->dsc.data = (const uint8_t *)rgb;
+    ESP_LOGI(TAG, "image %s: cached %ux%u RGB565", name, w, h);
+    return true;
+}
 
-    return &e->dsc;
+static lv_image_dsc_t *get_image(const char *name)
+{
+    if (!name || !name[0]) return NULL;
+    for (int i = 0; i < s_image_count; i++) {
+        if (!strcmp(s_images[i].name, name)) return &s_images[i].dsc;
+    }
+
+    /* Wallpaper: hub image named "background" wins over the factory bitmap. */
+    if (is_wallpaper_name(name) && s_image_count < MAX_IMAGES) {
+        if (load_hub_png(name, &s_images[s_image_count])) {
+            s_image_count++;
+            return &s_images[s_image_count - 1].dsc;
+        }
+        if (strcmp(name, "background") != 0 &&
+            load_hub_png("background", &s_images[s_image_count])) {
+            s_image_count++;
+            return &s_images[s_image_count - 1].dsc;
+        }
+    }
+
+    lv_image_dsc_t *fw = firmware_image(name);
+    if (fw) return fw;
+
+    if (s_image_count >= MAX_IMAGES) {
+        ESP_LOGW(TAG, "image %s: cache full", name);
+        return NULL;
+    }
+    if (!load_hub_png(name, &s_images[s_image_count])) {
+        ESP_LOGW(TAG, "image %s not readable", name);
+        return NULL;
+    }
+    s_image_count++;
+    return &s_images[s_image_count - 1].dsc;
 }
 
 /* ---------- navigation ---------- */
@@ -759,12 +827,37 @@ static void json_wallpaper_install(void)
     if (!d) return;
     lv_obj_t *bot = lv_display_get_layer_bottom(d);
     if (!bot) return;
+
+    const int32_t hor = lv_display_get_horizontal_resolution(d);
+    const int32_t ver = lv_display_get_vertical_resolution(d);
+    /* remove_style_all() on create leaves SIZE_CONTENT; force the panel size
+     * so the wallpaper cannot collapse into a DPI-tall strip at the top. */
+    lv_obj_set_size(bot, hor, ver);
+    lv_obj_set_pos(bot, 0, 0);
+    lv_obj_set_style_pad_all(bot, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(bot, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(bot, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_color(bot, lv_color_black(), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(bot, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_image_src(bot, &ui_img_background, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_image_opa(bot, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_image_src(bot, NULL, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_remove_flag(bot, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(bot, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollbar_mode(bot, LV_SCROLLBAR_MODE_OFF);
+
+    const lv_image_dsc_t *src = get_image("background");
+    if (!src) src = &ui_img_background;
+
+    if (!s_wallpaper_img || !lv_obj_is_valid(s_wallpaper_img) ||
+        lv_obj_get_parent(s_wallpaper_img) != bot) {
+        s_wallpaper_img = lv_image_create(bot);
+        if (!s_wallpaper_img) return;
+        lv_obj_remove_flag(s_wallpaper_img, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(s_wallpaper_img, LV_OBJ_FLAG_SCROLLABLE);
+    }
+    lv_image_set_src(s_wallpaper_img, src);
+    lv_image_set_inner_align(s_wallpaper_img, LV_IMAGE_ALIGN_STRETCH);
+    lv_obj_set_size(s_wallpaper_img, hor, ver);
+    lv_obj_set_pos(s_wallpaper_img, 0, 0);
 }
 
 static void json_screen_ready(lv_obj_t *scr)
@@ -2007,10 +2100,13 @@ static lv_obj_t *get_screen(const char *name)
 
 static void free_images(void)
 {
+    if (s_wallpaper_img && lv_obj_is_valid(s_wallpaper_img)) {
+        lv_image_set_src(s_wallpaper_img, NULL);
+    }
     for (int i = 0; i < s_image_count; i++) {
         lv_image_cache_drop(&s_images[i].dsc);
         lv_image_header_cache_drop(&s_images[i].dsc);
-        if (s_images[i].pixels) free(s_images[i].pixels);
+        if (s_images[i].pixels) heap_caps_free(s_images[i].pixels);
         s_images[i].pixels = NULL;
     }
     s_image_count = 0;
