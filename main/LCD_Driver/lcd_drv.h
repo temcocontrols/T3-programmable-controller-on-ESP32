@@ -29,8 +29,11 @@
 #define TFT_HOR_RES   LCD_HEIGHT // LCD_WIDTH
 #define TFT_VER_RES   LCD_WIDTH  // LCD_HEIGHT
 
-#define LCD_SPI_BUFFER_SIZE  TFT_HOR_RES * TFT_VER_RES * sizeof(uint16_t)
+#define LCD_SPI_BUFFER_SIZE  (TFT_HOR_RES * TFT_VER_RES * sizeof(uint16_t))
 
+/* ESP32-S3 SPI DMA cannot send a 307 KB frame in one transaction (only a
+ * strip of pixels appeared). Keep the proven 3 KB cap; LCD_WR_DATA_BUF still
+ * holds CS and streams the full window in chunks. */
 #define LCD_SPI_TX_SIZE 3072
 /*************************************** LCD INTERFACE TYPE *****************************/
 
