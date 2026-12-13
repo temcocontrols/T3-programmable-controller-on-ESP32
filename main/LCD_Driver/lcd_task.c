@@ -24,10 +24,14 @@
 #include "esp_flash.h"
 #include "esp_flash_spi_init.h"
 
-#define DISP_BUF_LINES 40
-/* configTICK_RATE_HZ is 100, so any value below 10 rounds to 0 ticks and turns
- * this loop into a busy yield. */
+/* Full-height PARTIAL buffer: idle still sends only the dirty rect, but a
+ * MOVE_LEFT frame (whole screen dirty) is composed once and flushed once.
+ * 40-line strips painted the animation top-to-bottom with a pause between
+ * bands. Animation duration is unchanged; this only removes the scan. */
+#define DISP_BUF_LINES TFT_VER_RES
 #define LCD_TASK_DELAY_MS 10
+#define LCD_ANIM_REFR_MS  16
+#define LCD_IDLE_REFR_MS  33
 
 static char debugbuf[100];
 
@@ -93,20 +97,17 @@ void LCD_RegesterlvglDriver()
 
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565_SWAPPED);
 
-    /* PARTIAL rendering: LVGL redraws only the invalidated area.
-     * FULL mode re-renders and re-sends the whole 480x320 frame (307 KB,
-     * background image included) for *any* change, so the panel was busy
-     * repainting itself even while idle (lv_Lcd_UpdateData touches labels
-     * every 100 ms) and every tap looked sluggish.  Strip-sized buffers also
-     * keep each SPI flush small, so the task yields between strips. */
+    /* One full-height PARTIAL buffer in PSRAM. Idle updates still flush only
+     * the dirty rect. A screen slide invalidates everything, so LVGL paints
+     * the whole frame into this buffer and SPI sends it in one window — no
+     * 40-line top-to-bottom wipe. A second buffer does not help: flush is
+     * synchronous. FULL mode is not used; it would resend 307 KB on every
+     * live label tick. */
     size_t buf_size = TFT_HOR_RES * DISP_BUF_LINES * sizeof(uint16_t);
-
     uint16_t *buf1 = heap_caps_malloc(buf_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    uint16_t *buf2 = heap_caps_malloc(buf_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    assert(buf1);
 
-    assert(buf1 && buf2);   // IMPORTANT
-
-    lv_display_set_buffers(display, buf1, buf2, buf_size, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_buffers(display, buf1, NULL, buf_size, LV_DISPLAY_RENDER_MODE_PARTIAL);
     uart_write_bytes(UART_NUM_0, "lvgl display created\r\n", strlen("lvgl display created\r\n"));
     // flush callback
     lv_display_set_flush_cb(display, my_disp_flush);
@@ -201,13 +202,26 @@ void Lcd_Task(void *pvParameters)
     lv_Init_UserParameters();
 
     uart_write_bytes(UART_NUM_0, "LVGL Loop Start..\r\n", strlen("LVGL Loop Start..\r\n"));
+    bool anim_fast = false;
     while (1)
     {
         ui_json_render_service();
+        const bool busy = ui_json_render_busy();
+        if (busy != anim_fast) {
+            anim_fast = busy;
+            lv_timer_t *refr = lv_display_get_refr_timer(lv_display_get_default());
+            if (refr) {
+                lv_timer_set_period(refr, busy ? LCD_ANIM_REFR_MS : LCD_IDLE_REFR_MS);
+            }
+        }
         lv_timer_handler();
-        lv_Lcd_UpdateData();
-
-        vTaskDelay(pdMS_TO_TICKS(LCD_TASK_DELAY_MS));
+        if (busy) {
+            /* Frame already blocked in flush; do not add another 10 ms. */
+            taskYIELD();
+        } else {
+            lv_Lcd_UpdateData();
+            vTaskDelay(pdMS_TO_TICKS(LCD_TASK_DELAY_MS));
+        }
     }
 }
 

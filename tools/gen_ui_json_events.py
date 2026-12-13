@@ -119,6 +119,19 @@ def main():
     for (size_t i = 0; i < sizeof(s_events) / sizeof(s_events[0]); i++) {
         if (strcmp(s_events[i].name, name) == 0) return s_events[i].fn;
     }
+    /* SquareLine uses one handler for SchText1..8, IPoct1..13, ScheduleText1..56 */
+    size_t len = strlen(name);
+    while (len > 0 && name[len - 1] >= '0' && name[len - 1] <= '9') len--;
+    if (len == 0 || len == strlen(name) || len >= 48) return NULL;
+    char base[48];
+    memcpy(base, name, len);
+    base[len] = '\\0';
+    if (!strcmp(base, "IPoct")) {
+        return ui_event_IPoct_generic;
+    }
+    for (size_t i = 0; i < sizeof(s_events) / sizeof(s_events[0]); i++) {
+        if (strcmp(s_events[i].name, base) == 0) return s_events[i].fn;
+    }
     return NULL;
 }
 

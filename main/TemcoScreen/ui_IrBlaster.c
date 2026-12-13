@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "ui_IrBlaster.h"
+#include "ui_json_render.h"
 #include "define.h"
 #include "sdkconfig.h"
 
@@ -227,21 +228,29 @@ static void maybe_lib_popup(void)
     }
 }
 
-static void ui_event_IrBack(lv_event_t *e)
+void ui_event_IrBack(lv_event_t *e)
 {
     if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
         ir_blaster_cancel_learn();
         close_lib_popup();
-        _ui_screen_change(&ui_MainMenu, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 500, 100, &ui_MainMenu_screen_init);
+        if (ui_json_render_active()) {
+            ui_json_render_goto("main_menu");
+        } else {
+            _ui_screen_change(&ui_MainMenu, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 500, 100, &ui_MainMenu_screen_init);
+        }
     }
 }
 
-static void ui_event_IrDetailBack(lv_event_t *e)
+void ui_event_IrDetailBack(lv_event_t *e)
 {
     if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
         ir_blaster_cancel_learn();
         close_lib_popup();
-        _ui_screen_change(&ui_IrBlaster, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 400, 50, &ui_IrBlaster_screen_init);
+        if (ui_json_render_active()) {
+            ui_json_render_goto("ir_blaster_screen");
+        } else {
+            _ui_screen_change(&ui_IrBlaster, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 400, 50, &ui_IrBlaster_screen_init);
+        }
     }
 }
 
@@ -271,26 +280,48 @@ static void ui_event_slot(lv_event_t *e)
         ui_IrBlaster_refresh();
     }
     ui_IrSlotDetail_set_slot(slot);
-    _ui_screen_change(&ui_IrSlotDetail, LV_SCR_LOAD_ANIM_MOVE_LEFT, 400, 50, &ui_IrSlotDetail_screen_init);
+    if (ui_json_render_active()) {
+        ui_json_render_goto("ir_slot_detail_screen");
+    } else {
+        _ui_screen_change(&ui_IrSlotDetail, LV_SCR_LOAD_ANIM_MOVE_LEFT, 400, 50, &ui_IrSlotDetail_screen_init);
+    }
+}
+
+void ui_ir_json_slot_clicked(lv_event_t *e)
+{
+    ui_event_slot(e);
 }
 
 void ui_IrBlaster_refresh(void)
 {
-    if (!IR_UI_OBJ_READY(ui_IrBlaster) || !ir_ui_ok()) {
+    if (!ir_ui_ok()) {
+        return;
+    }
+    if (!ui_json_render_active() && !IR_UI_OBJ_READY(ui_IrBlaster)) {
         return;
     }
     char buf[96];
     for (uint8_t i = 0; i < IR_BLASTER_SLOT_COUNT; i++) {
-        if (IR_UI_OBJ_READY(s_slot_lbl[i])) {
+        lv_obj_t *lbl = s_slot_lbl[i];
+        if (ui_json_render_active()) {
+            char n[20];
+            snprintf(n, sizeof(n), "Slot%uLabel", (unsigned)i);
+            lbl = ui_json_render_find(n);
+        }
+        if (IR_UI_OBJ_READY(lbl)) {
             slot_text(i, buf, sizeof(buf));
-            lv_label_set_text(s_slot_lbl[i], buf);
+            lv_label_set_text(lbl, buf);
         }
     }
-    if (IR_UI_OBJ_READY(s_status_lbl)) {
+    lv_obj_t *status = s_status_lbl;
+    if (ui_json_render_active()) {
+        status = ui_json_render_find("StatusLabel");
+    }
+    if (IR_UI_OBJ_READY(status)) {
         snprintf(buf, sizeof(buf), "%s   custom %u/%u free",
                  ir_blaster_learn_message(),
                  ir_blaster_custom_used(), ir_blaster_custom_free());
-        lv_label_set_text(s_status_lbl, buf);
+        lv_label_set_text(status, buf);
     }
     maybe_lib_popup();
 }
@@ -464,7 +495,7 @@ static void show_rename(const char *cur, uint8_t kind, uint8_t index)
     lv_obj_add_event_cb(kb, rename_done, LV_EVENT_CANCEL, NULL);
 }
 
-static void ui_event_rename_slot(lv_event_t *e)
+void ui_event_RenameSlot(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
         return;
@@ -475,7 +506,7 @@ static void ui_event_rename_slot(lv_event_t *e)
     }
 }
 
-static void ui_event_learn_custom(lv_event_t *e)
+void ui_event_AddCustom(lv_event_t *e)
 {
     if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
         (void)ir_blaster_begin_learn(s_open_slot, 1);
@@ -483,11 +514,15 @@ static void ui_event_learn_custom(lv_event_t *e)
     }
 }
 
-static void ui_event_clear_slot(lv_event_t *e)
+void ui_event_ClearSlot(lv_event_t *e)
 {
     if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
         (void)ir_blaster_clear_slot(s_open_slot);
-        _ui_screen_change(&ui_IrBlaster, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 400, 50, &ui_IrBlaster_screen_init);
+        if (ui_json_render_active()) {
+            ui_json_render_goto("ir_blaster_screen");
+        } else {
+            _ui_screen_change(&ui_IrBlaster, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 400, 50, &ui_IrBlaster_screen_init);
+        }
     }
 }
 
@@ -526,7 +561,11 @@ static lv_obj_t *add_grid_btn(lv_obj_t *parent, const char *txt, lv_event_cb_t c
 
 void ui_IrSlotDetail_refresh(void)
 {
-    if (!IR_UI_OBJ_READY(ui_IrSlotDetail) || !ir_ui_ok()) {
+    if (!ir_ui_ok()) {
+        return;
+    }
+    const bool json = ui_json_render_active();
+    if (!json && !IR_UI_OBJ_READY(ui_IrSlotDetail)) {
         return;
     }
     ir_blaster_slot_info_t info;
@@ -536,16 +575,19 @@ void ui_IrSlotDetail_refresh(void)
     char buf[80];
     const char *title = info.name[0] ? info.name : info.proto_name;
     snprintf(buf, sizeof(buf), "%s", title);
-    if (IR_UI_OBJ_READY(s_detail_title)) {
-        lv_label_set_text(s_detail_title, buf);
+    lv_obj_t *title_lbl = json ? ui_json_render_find("DetailTitle") : s_detail_title;
+    lv_obj_t *status_lbl = json ? ui_json_render_find("DetailStatus") : s_detail_status;
+    lv_obj_t *grid = json ? ui_json_render_find("KeyGrid") : s_detail_grid;
+    if (IR_UI_OBJ_READY(title_lbl)) {
+        lv_label_set_text(title_lbl, buf);
     }
-    if (IR_UI_OBJ_READY(s_detail_status)) {
+    if (IR_UI_OBJ_READY(status_lbl)) {
         snprintf(buf, sizeof(buf), "%s  custom %u/%u",
                  ir_blaster_learn_message(),
                  ir_blaster_custom_used(), ir_blaster_custom_free());
-        lv_label_set_text(s_detail_status, buf);
+        lv_label_set_text(status_lbl, buf);
     }
-    if (!IR_UI_OBJ_READY(s_detail_grid)) {
+    if (!IR_UI_OBJ_READY(grid)) {
         return;
     }
 
@@ -562,11 +604,11 @@ void ui_IrSlotDetail_refresh(void)
     s_grid_custom_n = cn;
     s_grid_learn = st;
 
-    lv_obj_clean(s_detail_grid);
+    lv_obj_clean(grid);
 
     for (int i = 0; i < lib_n; i++) {
         int kind = ((lib_n > 1) && (i == IR_LIB_BTN_POWER)) ? IR_BTN_POWER : IR_BTN_LIB;
-        add_grid_btn(s_detail_grid, ir_blaster_lib_button_name(s_open_slot, i),
+        add_grid_btn(grid, ir_blaster_lib_button_name(s_open_slot, i),
                      ui_event_lib_btn, (void *)(uintptr_t)i, IR_KEY_W, IR_KEY_H, kind);
     }
     for (int i = 0; i < cn; i++) {
@@ -574,7 +616,7 @@ void ui_IrSlotDetail_refresh(void)
         if (ir_blaster_custom_name(s_open_slot, i, name, sizeof(name)) != ESP_OK) {
             continue;
         }
-        add_grid_btn(s_detail_grid, name, ui_event_custom_send, (void *)(uintptr_t)i,
+        add_grid_btn(grid, name, ui_event_custom_send, (void *)(uintptr_t)i,
                      IR_KEY_W, IR_KEY_H, IR_BTN_CUSTOM);
     }
 }
@@ -624,9 +666,9 @@ void ui_IrSlotDetail_screen_init(void)
     lv_obj_set_flex_flow(actions, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(actions, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    add_grid_btn(actions, "Add Custom", ui_event_learn_custom, NULL, IR_ACTION_W, IR_KEY_H, IR_BTN_ACTION);
-    add_grid_btn(actions, "Rename", ui_event_rename_slot, NULL, IR_ACTION_W, IR_KEY_H, IR_BTN_ACTION);
-    add_grid_btn(actions, "Clear slot", ui_event_clear_slot, NULL, IR_ACTION_W, IR_KEY_H, IR_BTN_ACTION);
+    add_grid_btn(actions, "Add Custom", ui_event_AddCustom, NULL, IR_ACTION_W, IR_KEY_H, IR_BTN_ACTION);
+    add_grid_btn(actions, "Rename", ui_event_RenameSlot, NULL, IR_ACTION_W, IR_KEY_H, IR_BTN_ACTION);
+    add_grid_btn(actions, "Clear slot", ui_event_ClearSlot, NULL, IR_ACTION_W, IR_KEY_H, IR_BTN_ACTION);
 
     s_detail_grid = lv_obj_create(ui_IrSlotDetail);
     lv_obj_set_size(s_detail_grid, 460, 178);
@@ -677,5 +719,11 @@ void ui_IrSlotDetail_screen_init(void) {}
 void ui_IrSlotDetail_screen_destroy(void) { ui_IrSlotDetail = NULL; }
 void ui_IrSlotDetail_refresh(void) {}
 void ui_IrSlotDetail_set_slot(uint8_t slot) { (void)slot; }
+void ui_ir_json_slot_clicked(lv_event_t *e) { (void)e; }
+void ui_event_IrBack(lv_event_t *e) { (void)e; }
+void ui_event_IrDetailBack(lv_event_t *e) { (void)e; }
+void ui_event_RenameSlot(lv_event_t *e) { (void)e; }
+void ui_event_AddCustom(lv_event_t *e) { (void)e; }
+void ui_event_ClearSlot(lv_event_t *e) { (void)e; }
 
 #endif

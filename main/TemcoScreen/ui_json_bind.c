@@ -5,8 +5,12 @@
  * firmware updates live values through these globals (ui_X / uic_X), so
  * pointing them at the JSON widgets makes the existing update logic drive
  * the deployed UI without touching any of the screen code.
+ *
+ * s_geom maps factory (screen, sub_type, x, y, w, h) to that name so a
+ * Design Hub rename still binds.
  */
 #include <string.h>
+#include <stdint.h>
 #include "lvgl.h"
 #include "ui.h"
 #include "ui_json_bind.h"
@@ -16,6 +20,16 @@ typedef struct {
     lv_obj_t **slot;
     lv_obj_t *orig;
 } ui_json_bind_entry_t;
+
+typedef struct {
+    const char *screen;
+    const char *sub;
+    int16_t x;
+    int16_t y;
+    int16_t w;
+    int16_t h;
+    const char *name;
+} ui_json_bind_geom_t;
 
 #define UI_JSON_BIND(nm, sym) { nm, &sym, NULL }
 
@@ -771,7 +785,181 @@ static ui_json_bind_entry_t s_bind[] = {
     UI_JSON_BIND("WifiUpdateButton3", ui_WifiUpdateButton3),
 };
 
+static const ui_json_bind_geom_t s_geom[] = {
+    {"ddns_screen", "imagebutton", 0, 0, 35, 35, "BackButton"},
+    {"ddns_screen", "button", 55, -20, 100, 30, "DdnsTestButton"},
+    {"ddns_screen", "button", 180, -20, 100, 30, "DdnsUpdateButton"},
+    {"holiday_calender_screen", "panel", 0, 0, 450, 40, "ChangeConfigTitle9"},
+    {"holiday_calender_screen", "label", -80, 0, 0, 0, "CalanderStr"},
+    {"holiday_calender_screen", "imagebutton", 0, 0, 35, 35, "GotoMenuButton4"},
+    {"holiday_calender_screen", "panel", 0, 20, 480, 280, "Container4"},
+    {"holiday_calender_screen", "calendar", 0, -10, 400, 220, "Calendar1"},
+    {"holiday_calender_screen", "label", 0, 8, 400, 0, "HolidayDateLabel"},
+    {"home_screen", "screen", 0, 0, 0, 0, "HomeScreen"},
+    {"home_screen", "textarea", -190, -135, 100, 0, "RunTime"},
+    {"home_screen", "label", 0, 8, 0, 0, "RunningModeLabel"},
+    {"home_screen", "image", -27, 0, 35, 35, "RS485ArrowUpImg"},
+    {"home_screen", "image", -60, 40, 35, 35, "RS485ArrowDnImg"},
+    {"home_screen", "panel", 0, 0, 230, 230, "TemperatureContainer"},
+    {"home_screen", "arc", 0, 0, 230, 230, "TempSetPoint1"},
+    {"home_screen", "arc", 0, 0, 210, 210, "TempSetPoint2"},
+    {"home_screen", "textarea", 11, -10, 241, 0, "TemperatureVal"},
+    {"home_screen", "textarea", -22, -9, 50, 0, "TempratureSymbol"},
+    {"home_screen", "label", -30, 60, 0, 0, "SPLable"},
+    {"home_screen", "textarea", 64, 60, 150, 0, "TemperatureSetPoint"},
+    {"home_screen", "image", 210, -142, 34, 29, "WifiSymb"},
+    {"home_screen", "panel", 160, 110, 100, 70, "HumidityContainer"},
+    {"home_screen", "label", 0, -15, 0, 0, "Label3"},
+    {"home_screen", "textarea", 0, 15, 100, 0, "TextArea4"},
+    {"home_screen", "imagebutton", 214, 0, 35, 60, "RightBtn"},
+    {"home_screen", "image", 0, -5, 26, 19, "HomeDot"},
+    {"home_screen", "panel", -8, -19, 190, 180, "FanModePanel"},
+    {"home_screen", "button", 0, 20, 170, 40, "AutoBtn"},
+    {"home_screen", "label", 0, -17, 0, 25, "Label16"},
+    {"home_screen", "button", 0, 15, 170, 40, "FanONBtn"},
+    {"home_screen", "button", 0, 10, 170, 40, "CurculateBtn"},
+    {"home_screen", "label", 20, -5, 0, 0, "Label27"},
+    {"home_screen", "label", 20, 10, 0, 0, "Label25"},
+    {"home_screen", "imagebutton", -200, 130, 35, 35, "FanButton"},
+    {"home_screen", "panel", 150, -19, 140, 180, "FanOnTimePanel"},
+    {"home_screen", "roller", 1, -20, 130, 100, "Roller1"},
+    {"home_screen", "button", 0, 10, 120, 30, "StartFanBtn"},
+    {"home_screen", "button", 5, 90, 80, 30, "ModeBtn"},
+    {"home_screen", "panel", 0, 0, 240, 250, "SysModePanel"},
+    {"home_screen", "button", 0, 25, 200, 40, "HeatModeBtn"},
+    {"home_screen", "label", 0, -12, 0, 25, "Label28"},
+    {"home_screen", "button", 0, 40, 200, 40, "AutoModeBtn"},
+    {"home_screen", "label", 2, 0, 0, 0, "Label33"},
+    {"home_screen", "button", 0, 5, 200, 40, "OffModeBtn"},
+    {"home_screen", "button", 0, 75, 200, 40, "CoolModeBtn"},
+    {"ir_blaster_screen", "imagebutton", 0, 0, 35, 35, "IrBack"},
+    {"ir_slot_detail_screen", "imagebutton", 0, 0, 35, 35, "IrDetailBack"},
+    {"main_menu", "screen", 0, 0, 0, 0, "MainMenu"},
+    {"main_menu", "panel", 0, 0, 450, 40, "ChangeConfigTitle4"},
+    {"main_menu", "panel", 0, 15, 479, 275, "ButtonContainer"},
+    {"main_menu", "button", 0, -110, 220, 40, "Button1"},
+    {"main_menu", "button", 0, -60, 220, 40, "Button2"},
+    {"main_menu", "button", 0, -10, 220, 40, "Button3"},
+    {"main_menu", "button", 0, 40, 220, 40, "Button4"},
+    {"main_menu", "button", 0, 90, 220, 40, "Button5"},
+    {"main_menu", "button", 0, 140, 220, 40, "Button8"},
+    {"main_menu", "button", 0, 190, 220, 40, "Button6"},
+    {"main_menu", "button", 0, 240, 220, 40, "Button7"},
+    {"main_menu", "imagebutton", 8, 0, 40, 60, "BackButton"},
+    {"main_menu", "image", 0, -5, 26, 19, "MenuDot"},
+    {"main_menu", "panel", 0, 0, 80, 210, "Panel2"},
+    {"main_menu", "imagebutton", 0, -75, 40, 40, "ImgButton1"},
+    {"main_menu", "label", 0, -48, 0, 0, "Label39"},
+    {"main_menu", "imagebutton", 0, -5, 40, 40, "ImgButton2"},
+    {"main_menu", "label", 0, 22, 0, 0, "Label40"},
+    {"main_menu", "imagebutton", 0, 65, 40, 40, "ImgButton3"},
+    {"main_menu", "label", 0, 92, 0, 0, "Label41"},
+    {"main_menu", "imagebutton", 20, -40, 40, 40, "CalenderBtn"},
+    {"network_config", "screen", 0, 0, 0, 0, "NetworkConfig"},
+    {"network_config", "panel", 0, 0, 450, 40, "ChangeConfigTitle1"},
+    {"network_config", "label", -80, 0, 0, 0, "NetworkSetupConfig"},
+    {"network_config", "imagebutton", 0, 0, 35, 35, "GotoMenuButton2"},
+    {"network_config", "panel", 0, 0, 480, 290, "NetworkContainer1"},
+    {"network_config", "panel", 0, -100, 445, 30, "IpPanel1"},
+    {"network_config", "checkbox", 0, 0, 0, 0, "Checkbox3"},
+    {"network_config", "checkbox", -30, 0, 0, 0, "Checkbox2"},
+    {"network_config", "button", 180, 120, 100, 30, "WifiUpdateButton2"},
+    {"network_config", "label", 0, 0, 0, 0, "Label13"},
+    {"network_config", "panel", 0, -60, 445, 35, "IpPanel2"},
+    {"network_config", "panel", 0, -20, 445, 35, "SubnetPanel"},
+    {"network_config", "panel", 0, 20, 445, 35, "GatewayPanel"},
+    {"network_config", "keyboard", 0, 0, 300, 120, "NumKeyboard"},
+    {"parameters", "screen", 0, 0, 0, 0, "Parameters"},
+    {"parameters", "panel", 0, 0, 450, 40, "ChangeConfigTitle2"},
+    {"parameters", "label", -80, 0, 0, 0, "NetworkSetupConfig4"},
+    {"parameters", "imagebutton", 0, 0, 35, 35, "GotoMenuButton8"},
+    {"parameters", "panel", 0, 20, 480, 280, "Container1"},
+    {"parameters", "panel", 0, -20, 480, 230, "Panel4"},
+    {"parameters", "button", 180, 110, 100, 30, "ParameterUpdateBtn"},
+    {"parameters", "label", 0, 0, 0, 0, "Label15"},
+    {"protocols", "screen", 0, 0, 0, 0, "Protocols"},
+    {"protocols", "panel", 0, 0, 450, 40, "ChangeConfigTitle7"},
+    {"protocols", "label", -80, 0, 0, 0, "NetworkSetupConfig3"},
+    {"protocols", "imagebutton", 0, 0, 35, 35, "GotoMenuButton7"},
+    {"protocols", "panel", 0, 0, 480, 290, "ProtocolContainer"},
+    {"protocols", "panel", 0, -20, 445, 45, "WifiPassPanel2"},
+    {"protocols", "textarea", 85, 0, 200, 0, "PanelNameText"},
+    {"protocols", "panel", 0, 60, 445, 45, "CommPanel"},
+    {"protocols", "dropdown", 60, 0, 160, 0, "DropdownNetdata2"},
+    {"protocols", "label", -130, 0, 0, 0, "Label10"},
+    {"protocols", "panel", 0, -110, 445, 45, "BacNetPortPanel2"},
+    {"protocols", "panel", 0, -65, 445, 45, "ModbusPortPanel2"},
+    {"protocols", "button", 181, 120, 100, 30, "WifiUpdateButton3"},
+    {"protocols", "label", 0, 0, 0, 0, "Label14"},
+    {"protocols", "keyboard", 0, 1, 480, 120, "KeyboardProtocol"},
+    {"protocols", "keyboard", 0, 0, 300, 120, "NumKeyboardProtocol"},
+    {"schedule_edit_screen", "panel", 0, 0, 450, 40, "ChangeConfigTitle8"},
+    {"schedule_edit_screen", "label", -80, 0, 0, 0, "ScheduleSetupstr1"},
+    {"schedule_edit_screen", "imagebutton", 0, 0, 35, 35, "GotoMenuButton3"},
+    {"schedule_edit_screen", "dropdown", 280, -10, 140, 25, "Dropdown9"},
+    {"schedule_edit_screen", "panel", 0, 20, 480, 280, "Container3"},
+    {"schedule_edit_screen", "panel", 0, 5, 480, 220, "SchedulePanelMain1"},
+    {"schedule_edit_screen", "panel", 160, 20, 790, 300, "Panel8"},
+    {"schedule_edit_screen", "panel", 0, 0, 0, 30, "ScheduleEditPanel"},
+    {"schedule_edit_screen", "label", 0, 0, 60, 20, "StateStr"},
+    {"schedule_edit_screen", "panel", 0, 0, 150, 100, "ScheduleSettingPopup"},
+    {"schedule_edit_screen", "button", 0, 15, 50, 30, "Button20"},
+    {"schedule_edit_screen", "panel", 0, -25, 130, 30, "TimePanel"},
+    {"schedule_edit_screen", "button", -30, -10, 120, 30, "SchEditSaveBtn"},
+    {"schedule_edit_screen", "button", 0, -10, 120, 30, "SchClearAllBtn"},
+    {"schedule_edit_screen", "button", 20, -10, 120, 30, "SchCopyAllBtn"},
+    {"schedule_screen", "screen", 0, 0, 0, 0, "ScheduleScreen"},
+    {"schedule_screen", "panel", 0, 0, 450, 40, "ChangeConfigTitle5"},
+    {"schedule_screen", "label", -80, 0, 0, 0, "ScheduleSetupstr"},
+    {"schedule_screen", "imagebutton", 0, 0, 35, 35, "GotoMenuButton1"},
+    {"schedule_screen", "panel", 0, 20, 480, 280, "Container2"},
+    {"schedule_screen", "panel", 0, 5, 480, 220, "SchedulePanelMain"},
+    {"schedule_screen", "button", 30, -10, 100, 30, "Button13"},
+    {"schedule_screen", "button", -30, -10, 100, 30, "Button12"},
+    {"schedule_screen", "keyboard", 0, 1, 480, 120, "ScheduleKeyboard"},
+    {"start_up_screen", "screen", 0, 0, 0, 0, "StartUpScreen"},
+    {"start_up_screen", "label", 0, 0, 0, 0, "Label1"},
+    {"start_up_screen", "label", 0, 110, 0, 0, "Label2"},
+    {"time", "screen", 0, 0, 0, 0, "Time"},
+    {"time", "panel", 0, 0, 450, 40, "ChangeConfigTitle3"},
+    {"time", "label", -80, 0, 0, 0, "NetworkSetupConfig5"},
+    {"time", "imagebutton", 0, 0, 35, 35, "GotoMenuButton9"},
+    {"time", "checkbox", -100, -105, 0, 0, "SyncLocalPcCheckbox"},
+    {"time", "panel", 0, -50, 430, 80, "Panel1"},
+    {"time", "button", -10, 10, 140, 25, "ChangeTimeBtn"},
+    {"time", "button", -10, -10, 140, 25, "ChangeDateBtn"},
+    {"time", "button", 20, 0, 150, 25, "RefreshBtn"},
+    {"time", "button", 20, -20, 150, 25, "SyncWithPcBtn"},
+    {"time", "checkbox", -90, 0, 0, 0, "SyncLocalPcCheckbox2"},
+    {"time", "panel", 0, 65, 430, 100, "Panel3"},
+    {"time", "dropdown", 0, -5, 180, 25, "Dropdown5"},
+    {"time", "label", 0, 0, 180, 25, "Label19"},
+    {"time", "dropdown", 0, 5, 300, 25, "Dropdown4"},
+    {"time", "button", 0, 1, 100, 25, "UpdateLastServerSyncBtn"},
+    {"time", "panel", 0, 0, 150, 100, "TimeSettingPopUp"},
+    {"time", "button", 0, 15, 50, 30, "Button16"},
+    {"time", "panel", 0, -25, 130, 30, "TimePanel2"},
+    {"time", "calendar", 50, 0, 250, 200, "Calendar3"},
+    {"time", "button", 180, 135, 100, 30, "TimeSyncSetupUpdateBtn"},
+    {"wifi_config", "screen", 0, 0, 0, 0, "WifiConfig"},
+    {"wifi_config", "panel", 0, 0, 450, 40, "ChangeConfigTitle6"},
+    {"wifi_config", "label", -80, 0, 0, 0, "NetworkSetupConfig2"},
+    {"wifi_config", "imagebutton", 0, 0, 35, 35, "GotoMenuButton6"},
+    {"wifi_config", "panel", 0, 0, 480, 290, "WifiContainer"},
+    {"wifi_config", "panel", 0, 0, 226, 30, "WifiEnPanel"},
+    {"wifi_config", "switch", 0, 0, 50, 25, "WifiEnSw"},
+    {"wifi_config", "panel", 0, -100, 445, 45, "WifiSsidPanel"},
+    {"wifi_config", "dropdown", 0, 0, 315, 35, "Dropdown2"},
+    {"wifi_config", "panel", 0, -55, 445, 45, "WifiPassPanel"},
+    {"wifi_config", "button", 180, 120, 100, 30, "WifiUpdateButton"},
+    {"wifi_config", "keyboard", 0, 1, 480, 120, "Keyboard"},
+    {"wireguard_screen", "imagebutton", 0, 0, 35, 35, "BackButton"},
+    {"wireguard_screen", "button", 55, -20, 100, 30, "WgTestButton"},
+    {"wireguard_screen", "button", 180, -20, 100, 30, "WgUpdateButton"},
+};
+
 #define UI_JSON_BIND_COUNT (sizeof(s_bind) / sizeof(s_bind[0]))
+#define UI_JSON_GEOM_COUNT (sizeof(s_geom) / sizeof(s_geom[0]))
 
 static bool s_snapshotted;
 
@@ -801,6 +989,15 @@ void ui_json_bind_prune_invalid(void)
     }
 }
 
+bool ui_json_bind_known(const char *name)
+{
+    if (!name || !name[0]) return false;
+    for (size_t i = 0; i < UI_JSON_BIND_COUNT; i++) {
+        if (!strcmp(s_bind[i].name, name)) return true;
+    }
+    return false;
+}
+
 bool ui_json_bind_apply(const char *name, lv_obj_t *obj)
 {
     if (!name || !obj) return false;
@@ -812,6 +1009,24 @@ bool ui_json_bind_apply(const char *name, lv_obj_t *obj)
         }
     }
     return bound;
+}
+
+const char *ui_json_bind_name_from_geom(const char *screen, const char *sub,
+                                        int x, int y, int w, int h)
+{
+    if (!screen || !sub) return NULL;
+    const char *hit = NULL;
+    int hits = 0;
+    for (size_t i = 0; i < UI_JSON_GEOM_COUNT; i++) {
+        if (s_geom[i].x != (int16_t)x || s_geom[i].y != (int16_t)y) continue;
+        if (s_geom[i].w != (int16_t)w || s_geom[i].h != (int16_t)h) continue;
+        if (strcmp(s_geom[i].screen, screen) != 0) continue;
+        if (strcmp(s_geom[i].sub, sub) != 0) continue;
+        hit = s_geom[i].name;
+        hits++;
+        if (hits > 1) return NULL;
+    }
+    return hits == 1 ? hit : NULL;
 }
 
 size_t ui_json_bind_count(void)

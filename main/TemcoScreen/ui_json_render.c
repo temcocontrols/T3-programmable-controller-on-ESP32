@@ -3,7 +3,8 @@
  *
  * Screens are read from the active slot of the "screen_data" SPIFFS partition
  * and turned into LVGL objects. Supported today:
- *   - screen background (`bg_color`, optional `bg_image`; factory wallpaper is `"background"`)
+ *   - one shared wallpaper on LVGL's bottom layer (screens are transparent so
+ *     MOVE_LEFT/RIGHT slides widgets only; the background does not move)
  *   - panel / container (bg, border, radius, padding, gradients, shadows)
  *   - label (text, font, alignment, colour)
  *   - image / imagebutton (PNG from images/<name>.json, base64)
@@ -20,6 +21,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -33,6 +35,7 @@
 #include "lvgl.h"
 #include "misc/cache/instance/lv_image_cache.h"
 #include "misc/cache/instance/lv_image_header_cache.h"
+#include "libs/lodepng/lodepng.h"
 #include "ui.h"
 #include "screen_transaction.h"
 #include "screen_deploy_api.h"
@@ -187,6 +190,7 @@ static scr_cache_t s_screens[MAX_SCREENS];
 static int s_screen_count;
 static img_cache_t s_images[MAX_IMAGES];
 static int s_image_count;
+static lv_obj_t *s_wallpaper_img;
 static named_obj_t s_named[MAX_NAMED_OBJS];
 static int s_named_count;
 static bool s_named_overflow;
@@ -236,23 +240,38 @@ static void keyboard_done_cb(lv_event_t *e)
  * design name.  The exported JSON only carries declarative actions (show/hide,
  * navigate); everything semantic (save, apply, scan, set mode…) lives in the
  * firmware handlers, so the renderer bridges by name. */
+/* LV_EVENT_ALL includes draw, cover-check and size-changed. Those fire while
+ * lv_timer_handler is already refreshing. ui_event_TempSetPoint (no code
+ * filter) then lv_textarea_set_text, invalidate, redraw, same event,
+ * which starved IDLE0. Only user/input codes belong on the compiled handlers. */
+static bool bridge_is_user_event(lv_event_code_t code)
+{
+    switch (code) {
+    case LV_EVENT_PRESSED:
+    case LV_EVENT_PRESSING:
+    case LV_EVENT_RELEASED:
+    case LV_EVENT_CLICKED:
+    case LV_EVENT_SHORT_CLICKED:
+    case LV_EVENT_LONG_PRESSED:
+    case LV_EVENT_LONG_PRESSED_REPEAT:
+    case LV_EVENT_VALUE_CHANGED:
+    case LV_EVENT_FOCUSED:
+    case LV_EVENT_DEFOCUSED:
+    case LV_EVENT_READY:
+    case LV_EVENT_CANCEL:
+    case LV_EVENT_GESTURE:
+    case LV_EVENT_KEY:
+    case LV_EVENT_LEAVE:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void bridge_event_cb(lv_event_t *e)
 {
-    /* The compiled load-time handlers animate geometry with *absolute* values
-     * (ShowItem_Animation writes y=0/height=0 on every frame, LeftIn/RightIn
-     * slide x by ±200).  In the JSON UI the geometry is already the design's, so
-     * forwarding these two events would fight it — and on this design the
-     * animations never settle, which left the humidity panel, the WiFi symbol
-     * and the clock at inflated sizes.  Navigation/refresh that the screens need
-     * at load time comes from the JSON "SCREEN_LOADED" action and lv_Lcd_UpdateData. */
     lv_event_code_t code = lv_event_get_code(e);
-    /* Intro animations (ShowItem drop, LeftIn/RightIn, opacity 0 on
-     * SCREEN_LOAD_START) fight the JSON geometry and keep running on the
-     * outgoing screen during a slide.  Skip every screen-lifecycle event. */
-    if (code == LV_EVENT_SCREEN_LOADED || code == LV_EVENT_SCREEN_LOAD_START ||
-        code == LV_EVENT_SCREEN_UNLOAD_START || code == LV_EVENT_SCREEN_UNLOADED) {
-        return;
-    }
+    if (!bridge_is_user_event(code)) return;
 
     ui_json_event_fn fn = (ui_json_event_fn)lv_event_get_user_data(e);
     if (fn) fn(e);
@@ -345,6 +364,14 @@ static int s_dirty_n;
 static char s_goto[40];
 static volatile bool s_goto_req;
 static char s_current[40];
+static char s_building[40];  /* screen name while build_children is running */
+static bool s_nav_lock;
+static lv_timer_t *s_nav_unlock_tmr;
+static char s_nav_qname[40];
+static int s_nav_qanim;
+static int s_nav_qspeed;
+static int s_nav_qdelay;
+static bool s_nav_qvalid;
 static char s_error[96];
 static lv_obj_t *s_wait_scr;
 static TickType_t s_last_nav;   /* when the user last navigated (prewarm gate) */
@@ -352,9 +379,9 @@ static volatile TickType_t s_service_tick;  /* last time the renderer loop ran *
 
 static void watchdog_cb(void *arg);   /* esp_timer, defined below */
 
-/* navigate() in JSON mode never takes longer than this: the target screen is
- * already built (prewarm), so the slide is the only remaining delay */
-#define JSON_NAV_MAX_MS 180
+/* SquareLine uses MOVE_LEFT / MOVE_RIGHT at 500 ms (home exits left, next
+ * screen enters from the right). Do not remap that to fade/over/top. */
+#define JSON_NAV_MAX_MS 500
 
 /* screens still to be built ahead of time (see prewarm_service) */
 #define PREWARM_MAX 24
@@ -388,6 +415,56 @@ static bool jbool(const cJSON *o, const char *k)
     if (cJSON_IsBool(v)) return cJSON_IsTrue(v);
     if (cJSON_IsNumber(v)) return v->valueint != 0;
     return false;
+}
+
+/* Hub rename changes the JSON key. bind / bind_name / expression / id keep
+ * the SquareLine name; geometry from DefaultScreens is the fallback. */
+static const char *widget_bind_name(const cJSON *w)
+{
+    if (!w) return NULL;
+    const char *b = jstr(w, "bind");
+    if (b && b[0]) return b;
+    b = jstr(w, "bind_name");
+    if (b && b[0]) return b;
+    const char *tt = jstr(w, "text_type");
+    if (tt && !strcmp(tt, "expression")) {
+        b = jstr(w, "expression");
+        if (b && b[0]) return b;
+    }
+    b = jstr(w, "id");
+    if (b && b[0] && (ui_json_bind_known(b) || ui_json_events_lookup(b))) return b;
+    return w->string;
+}
+
+static bool name_has_firmware(const char *n)
+{
+    return n && n[0] && (ui_json_bind_known(n) || ui_json_events_lookup(n));
+}
+
+static const char *resolve_live_name(const cJSON *w, const char *sub)
+{
+    const char *n = widget_bind_name(w);
+    if (name_has_firmware(n)) return n;
+    if (w && name_has_firmware(w->string)) return w->string;
+    const char *g = ui_json_bind_name_from_geom(
+        s_building, sub ? sub : "",
+        jint(w, "x_pos", 0), jint(w, "y_pos", 0),
+        jint(w, "width", 0), jint(w, "height", 0));
+    return g ? g : n;
+}
+
+static bool name_is_sch_automan(const char *name)
+{
+    if (!name || strncmp(name, "SchAutoMan", 10) != 0) return false;
+    const char *p = name + 10;
+    return *p >= '0' && *p <= '9';
+}
+
+static int slot_index_from_name(const char *n)
+{
+    if (!n || strncmp(n, "Slot", 4) != 0) return -1;
+    if (n[4] < '0' || n[4] > '9' || n[5]) return -1;
+    return n[4] - '0';
 }
 
 static lv_color_t parse_color(const char *s)
@@ -555,34 +632,69 @@ static void set_current(const char *n)
 
 /* ---------- images ---------- */
 
-static lv_image_dsc_t *get_image(const char *name)
+/* SquareLine assets are RGB565 in flash. Used when the hub has not uploaded
+ * a replacement of the same name. "background" is hub-first so a global
+ * wallpaper override does not require painting every screen. */
+static lv_image_dsc_t *firmware_image(const char *name)
 {
-    if (!name || !name[0]) return NULL;
-    /* Factory wallpaper lives in the firmware binary, not SPIFFS. */
-    if (!strcmp(name, "background") || !strcmp(name, "ui_img_background")) {
-        return (lv_image_dsc_t *)&ui_img_background;
+    static const struct {
+        const char *n;
+        const lv_image_dsc_t *d;
+    } t[] = {
+        { "background", &ui_img_background },
+        { "ui_img_background", &ui_img_background },
+        { "rightarrow", &ui_img_rightarrow_png },
+        { "leftarrow", &ui_img_leftarrow_png },
+        { "backsmallarrow", &ui_img_backsmallarrow_png },
+        { "wifisym_Disable", &ui_img_wifisym_Disable_png },
+        { "wifisym_0", &ui_img_wifisym_0_png },
+        { "wifisym_1", &ui_img_wifisym_1_png },
+        { "wifisym_2", &ui_img_wifisym_2_png },
+        { "wifisym_3", &ui_img_wifisym_3_png },
+        { "wifisym_4", &ui_img_wifisym_4_png },
+        { "displayhomescreendot", &ui_img_displayhomescreendot_png },
+        { "displayscreendotformenuscreen_gray", &ui_img_displayscreendotformenuscreen_gray_png },
+        { "fan_auto_new", &ui_img_fan_auto_new_png },
+        { "fan_small", &ui_img_fan_small_png },
+        { "fan_withtime", &ui_img_fan_withtime_png },
+        { "day_30", &ui_img_day_30_png },
+        { "power_symbol_30", &ui_img_power_symbol_30_png },
+        { "snowflake_30", &ui_img_snowflake_30_png },
+        { "input_40", &ui_img_input_40_png },
+        { "output_40", &ui_img_output_40_png },
+        { "control_panel_40", &ui_img_control_panel_40_png },
+        { "calendar_40", &ui_img_calendar_40_png },
+    };
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        if (!strcmp(name, t[i].n)) return (lv_image_dsc_t *)t[i].d;
     }
-    for (int i = 0; i < s_image_count; i++) {
-        if (!strcmp(s_images[i].name, name)) return &s_images[i].dsc;
-    }
-    if (s_image_count >= MAX_IMAGES) return NULL;
+    return NULL;
+}
 
+static bool is_wallpaper_name(const char *name)
+{
+    return name && (!strcmp(name, "background") || !strcmp(name, "ui_img_background"));
+}
+
+/* Decode hub PNG once to RGB565 in PSRAM. RAW PNG + a 32 KB LVGL cache cannot
+ * hold a 480x320 frame, so every draw (and every MOVE strip) ran lodepng. */
+static bool load_hub_png(const char *name, img_cache_t *e)
+{
     char *buf = NULL;
     size_t len = 0;
     if (screen_txn_read_active("images", name, &buf, &len) != ESP_OK || !buf) {
-        ESP_LOGW(TAG, "image %s not readable", name);
-        return NULL;
+        return false;
     }
 
     cJSON *root = cJSON_ParseWithLength(buf, len);
     free(buf);
-    if (!root) return NULL;
+    if (!root) return false;
 
     const char *b64 = jstr(root, "png_base64");
     if (!b64) b64 = jstr(root, "data_base64");
     if (!b64) {
         cJSON_Delete(root);
-        return NULL;
+        return false;
     }
 
     size_t b64len = strlen(b64);
@@ -590,7 +702,7 @@ static lv_image_dsc_t *get_image(const char *name)
     int rc = mbedtls_base64_decode(NULL, 0, &png_len, (const unsigned char *)b64, b64len);
     if (rc != 0 && rc != MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL) {
         cJSON_Delete(root);
-        return NULL;
+        return false;
     }
 
     unsigned char *png = malloc(png_len + 1);
@@ -599,23 +711,91 @@ static lv_image_dsc_t *get_image(const char *name)
         mbedtls_base64_decode(png, png_len, &written, (const unsigned char *)b64, b64len) != 0) {
         free(png);
         cJSON_Delete(root);
-        return NULL;
+        return false;
     }
     cJSON_Delete(root);
 
-    /* Keep the PNG bytes in the descriptor; LVGL's LODEPNG decoder is selected
-     * by the PNG signature and the result is held in the image cache. */
-    img_cache_t *e = &s_images[s_image_count];
+    unsigned w = 0, h = 0;
+    /* LVGL's lodepng is patched: decode32 returns an lv_draw_buf_t*, not packed RGBA. */
+    lv_draw_buf_t *decoded = NULL;
+    unsigned err = lodepng_decode32((unsigned char **)&decoded, &w, &h, png, written);
+    free(png);
+    if (err || !decoded || !decoded->data || w == 0 || h == 0) {
+        if (decoded) lv_draw_buf_destroy(decoded);
+        ESP_LOGW(TAG, "image %s: png decode failed (%u)", name, err);
+        return false;
+    }
+
+    const uint32_t src_stride = decoded->header.stride ? decoded->header.stride : (w * 4U);
+    const size_t rgb_bytes = (size_t)w * (size_t)h * sizeof(uint16_t);
+    uint16_t *rgb = heap_caps_malloc(rgb_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!rgb) rgb = malloc(rgb_bytes);
+    if (!rgb) {
+        lv_draw_buf_destroy(decoded);
+        ESP_LOGW(TAG, "image %s: no RAM for %ux%u RGB565", name, w, h);
+        return false;
+    }
+
+    const uint8_t *src_base = decoded->data;
+    for (unsigned y = 0; y < h; y++) {
+        const uint8_t *row = src_base + (size_t)y * src_stride;
+        uint16_t *dst = rgb + (size_t)y * w;
+        for (unsigned x = 0; x < w; x++) {
+            const uint8_t r = row[x * 4U + 0];
+            const uint8_t g = row[x * 4U + 1];
+            const uint8_t b = row[x * 4U + 2];
+            dst[x] = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+        }
+    }
+    lv_draw_buf_destroy(decoded);
+
     memset(e, 0, sizeof(*e));
     snprintf(e->name, sizeof(e->name), "%s", name);
-    e->pixels = png;
+    e->pixels = rgb;
     e->dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    e->dsc.header.cf = LV_COLOR_FORMAT_RAW;
-    e->dsc.data_size = (uint32_t)written;
-    e->dsc.data = png;
-    s_image_count++;
+    e->dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+    e->dsc.header.w = (uint32_t)w;
+    e->dsc.header.h = (uint32_t)h;
+    e->dsc.header.stride = (uint32_t)w * (uint32_t)sizeof(uint16_t);
+    e->dsc.data_size = (uint32_t)rgb_bytes;
+    e->dsc.data = (const uint8_t *)rgb;
+    ESP_LOGI(TAG, "image %s: cached %ux%u RGB565", name, w, h);
+    return true;
+}
 
-    return &e->dsc;
+static lv_image_dsc_t *get_image(const char *name)
+{
+    if (!name || !name[0]) return NULL;
+    for (int i = 0; i < s_image_count; i++) {
+        if (!strcmp(s_images[i].name, name)) return &s_images[i].dsc;
+    }
+
+    /* Wallpaper: hub image named "background" wins over the factory bitmap. */
+    if (is_wallpaper_name(name) && s_image_count < MAX_IMAGES) {
+        if (load_hub_png(name, &s_images[s_image_count])) {
+            s_image_count++;
+            return &s_images[s_image_count - 1].dsc;
+        }
+        if (strcmp(name, "background") != 0 &&
+            load_hub_png("background", &s_images[s_image_count])) {
+            s_image_count++;
+            return &s_images[s_image_count - 1].dsc;
+        }
+    }
+
+    lv_image_dsc_t *fw = firmware_image(name);
+    if (fw) return fw;
+
+    if (s_image_count >= MAX_IMAGES) {
+        ESP_LOGW(TAG, "image %s: cache full", name);
+        return NULL;
+    }
+    if (!load_hub_png(name, &s_images[s_image_count])) {
+        ESP_LOGW(TAG, "image %s not readable", name);
+        return NULL;
+    }
+    s_image_count++;
+    return &s_images[s_image_count - 1].dsc;
 }
 
 /* ---------- navigation ---------- */
@@ -625,24 +805,119 @@ static lv_obj_t *build_screen(const char *name);
 static void settle_content(lv_obj_t *scr);
 static lv_obj_t *find_named(lv_obj_t *scope, const char *name);
 
-static void settle_timer_cb(lv_timer_t *t)
+static void navigate(const char *name, int anim, int speed, int delay);
+
+/* Wallpaper lives on the display bottom layer so MOVE_LEFT/RIGHT only slides
+ * widgets. Screens stay transparent. */
+static void json_screen_no_bg(lv_obj_t *scr)
 {
-    lv_obj_t *scr = (lv_obj_t *)lv_timer_get_user_data(t);
-    if (scr && lv_obj_is_valid(scr)) settle_content(scr);
+    if (!scr || !lv_obj_is_valid(scr)) return;
+    lv_obj_set_style_bg_opa(scr, LV_OPA_TRANSP, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_image_src(scr, NULL, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_image_opa(scr, LV_OPA_TRANSP, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(scr, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_opa(scr, LV_OPA_TRANSP, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_shadow_width(scr, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_outline_width(scr, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
 }
 
-static void stop_anims(lv_obj_t *obj)
+static void json_wallpaper_install(void)
 {
-    if (!obj || !lv_obj_is_valid(obj)) return;
-    lv_anim_delete(obj, NULL);
-    uint32_t n = lv_obj_get_child_count(obj);
-    for (uint32_t i = 0; i < n; i++) {
-        stop_anims(lv_obj_get_child(obj, i));
+    lv_display_t *d = lv_display_get_default();
+    if (!d) return;
+    lv_obj_t *bot = lv_display_get_layer_bottom(d);
+    if (!bot) return;
+
+    const int32_t hor = lv_display_get_horizontal_resolution(d);
+    const int32_t ver = lv_display_get_vertical_resolution(d);
+    /* remove_style_all() on create leaves SIZE_CONTENT; force the panel size
+     * so the wallpaper cannot collapse into a DPI-tall strip at the top. */
+    lv_obj_set_size(bot, hor, ver);
+    lv_obj_set_pos(bot, 0, 0);
+    lv_obj_set_style_pad_all(bot, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(bot, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(bot, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(bot, lv_color_black(), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(bot, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_image_src(bot, NULL, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_remove_flag(bot, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(bot, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollbar_mode(bot, LV_SCROLLBAR_MODE_OFF);
+
+    const lv_image_dsc_t *src = get_image("background");
+    if (!src) src = &ui_img_background;
+
+    if (!s_wallpaper_img || !lv_obj_is_valid(s_wallpaper_img) ||
+        lv_obj_get_parent(s_wallpaper_img) != bot) {
+        s_wallpaper_img = lv_image_create(bot);
+        if (!s_wallpaper_img) return;
+        lv_obj_remove_flag(s_wallpaper_img, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(s_wallpaper_img, LV_OBJ_FLAG_SCROLLABLE);
+    }
+    lv_image_set_src(s_wallpaper_img, src);
+    lv_image_set_inner_align(s_wallpaper_img, LV_IMAGE_ALIGN_STRETCH);
+    lv_obj_set_size(s_wallpaper_img, hor, ver);
+    lv_obj_set_pos(s_wallpaper_img, 0, 0);
+}
+
+static void json_screen_ready(lv_obj_t *scr)
+{
+    lv_display_t *d = lv_display_get_default();
+    if (!scr || !lv_obj_is_valid(scr) || !d) return;
+    lv_obj_set_size(scr, lv_display_get_horizontal_resolution(d),
+                    lv_display_get_vertical_resolution(d));
+    lv_obj_set_style_align(scr, LV_ALIGN_TOP_LEFT, 0);
+    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_pad_all(scr, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    json_screen_no_bg(scr);
+}
+
+static void nav_unlock_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    s_nav_unlock_tmr = NULL;
+    s_nav_lock = false;
+    if (s_nav_qvalid) {
+        s_nav_qvalid = false;
+        navigate(s_nav_qname, s_nav_qanim, s_nav_qspeed, s_nav_qdelay);
     }
 }
 
-static void navigate(const char *name, int anim, int speed)
+static void nav_schedule_unlock(uint32_t ms)
 {
+    if (s_nav_unlock_tmr) {
+        lv_timer_delete(s_nav_unlock_tmr);
+        s_nav_unlock_tmr = NULL;
+    }
+    if (ms == 0) {
+        nav_unlock_timer_cb(NULL);
+        return;
+    }
+    s_nav_unlock_tmr = lv_timer_create(nav_unlock_timer_cb, ms, NULL);
+    if (s_nav_unlock_tmr) lv_timer_set_repeat_count(s_nav_unlock_tmr, 1);
+    else nav_unlock_timer_cb(NULL);
+}
+
+/* End of MOVE_LEFT/RIGHT: unlock so the next screen can start. */
+static void json_intro_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_SCREEN_LOADED) return;
+    nav_schedule_unlock(1);
+}
+
+static void navigate(const char *name, int anim, int speed, int delay)
+{
+    if (!name || !name[0]) return;
+    if (s_nav_lock) {
+        /* LVGL aborts an in-flight load-anim by snapping. Queue instead. */
+        snprintf(s_nav_qname, sizeof(s_nav_qname), "%s", name);
+        s_nav_qanim = anim;
+        s_nav_qspeed = speed;
+        s_nav_qdelay = delay;
+        s_nav_qvalid = true;
+        return;
+    }
+
     lv_obj_t *scr = get_screen(name);
     if (!scr) {
         ESP_LOGW(TAG, "navigate: screen %s unavailable", name);
@@ -650,15 +925,26 @@ static void navigate(const char *name, int anim, int speed)
         return;
     }
     lv_obj_t *cur = lv_screen_active();
-    if (cur && cur != scr) stop_anims(cur);
-    lv_screen_load_anim(scr, (lv_screen_load_anim_t)anim, (uint32_t)speed, 0, false);
-    /* Resolving the content-sized placements needs a full layout pass, which
-     * costs up to a second on the big screens.  Defer it to the next frame so
-     * the transition starts immediately; the widgets settle ~16 ms later. */
-    lv_timer_t *st = lv_timer_create(settle_timer_cb, 1, scr);
-    if (st) lv_timer_set_repeat_count(st, 1);
-    else settle_content(scr);
+    if (cur == scr) {
+        s_nav_qvalid = false;
+        return;
+    }
+
+    int spd = speed;
+    if (anim != LV_SCREEN_LOAD_ANIM_NONE && spd <= 0) spd = JSON_NAV_MAX_MS;
+    if (spd > JSON_NAV_MAX_MS) spd = JSON_NAV_MAX_MS;
+    if (delay < 0) delay = 0;
+
+    json_screen_ready(scr);
+    if (cur) json_screen_ready(cur);
+
+    s_nav_lock = true;
+    s_nav_qvalid = false;
     set_current(name);
+    /* Same call as compiled _ui_screen_change(), including the JSON/SquareLine
+     * start delay (100 ms on home -> menu). */
+    lv_screen_load_anim(scr, (lv_screen_load_anim_t)anim, (uint32_t)spd,
+                        (uint32_t)delay, false);
     s_last_nav = xTaskGetTickCount();
 }
 
@@ -666,7 +952,7 @@ static void nav_timer_cb(lv_timer_t *t)
 {
     nav_req_t *r = lv_timer_get_user_data(t);
     if (r) {
-        navigate(r->name, r->anim, r->speed);
+        navigate(r->name, r->anim, r->speed, 0);
         free(r);
     }
 }
@@ -674,7 +960,7 @@ static void nav_timer_cb(lv_timer_t *t)
 static void nav_clicked_cb(lv_event_t *e)
 {
     nav_req_t *r = lv_event_get_user_data(e);
-    if (r) navigate(r->name, r->anim, r->speed);
+    if (r) navigate(r->name, r->anim, r->speed, r->delay);
 }
 
 /* Screen-loading action ("SCREEN_LOADED"): EEZ's delay is the hold time, e.g.
@@ -692,7 +978,7 @@ static void nav_loaded_cb(lv_event_t *e)
         else free(c);
         return;
     }
-    navigate(r->name, r->anim, r->speed);
+    navigate(r->name, r->anim, r->speed, 0);
 }
 
 static void nav_free_cb(lv_event_t *e)
@@ -804,19 +1090,24 @@ static void apply_style_props(lv_obj_t *o, const cJSON *def, lv_style_selector_t
 {
     const char *c;
     int n;
+    /* Screens stay transparent so the bottom-layer wallpaper does not slide.
+     * Widget panels still get their own bg_color / bg_image. */
+    const bool screen = (o && lv_obj_get_parent(o) == NULL);
 
-    if ((c = jstr(def, "bg_color"))) lv_obj_set_style_bg_color(o, parse_color(c), sel);
-    if ((n = jint(def, "bg_opa", -1)) >= 0) lv_obj_set_style_bg_opa(o, (lv_opa_t)n, sel);
-    c = jstr(def, "bg_img_src");
-    if (!c) c = jstr(def, "bg_image_src");
-    if (c) {
-        lv_image_dsc_t *img = get_image(c);
-        if (img) lv_obj_set_style_bg_image_src(o, img, sel);
-    }
-    if ((n = jint(def, "bg_image_opa", -1)) >= 0) {
-        lv_obj_set_style_bg_image_opa(o, (lv_opa_t)n, sel);
-    } else if ((n = jint(def, "bg_img_opa", -1)) >= 0) {
-        lv_obj_set_style_bg_image_opa(o, (lv_opa_t)n, sel);
+    if (!screen) {
+        if ((c = jstr(def, "bg_color"))) lv_obj_set_style_bg_color(o, parse_color(c), sel);
+        if ((n = jint(def, "bg_opa", -1)) >= 0) lv_obj_set_style_bg_opa(o, (lv_opa_t)n, sel);
+        c = jstr(def, "bg_img_src");
+        if (!c) c = jstr(def, "bg_image_src");
+        if (c) {
+            lv_image_dsc_t *img = get_image(c);
+            if (img) lv_obj_set_style_bg_image_src(o, img, sel);
+        }
+        if ((n = jint(def, "bg_image_opa", -1)) >= 0) {
+            lv_obj_set_style_bg_image_opa(o, (lv_opa_t)n, sel);
+        } else if ((n = jint(def, "bg_img_opa", -1)) >= 0) {
+            lv_obj_set_style_bg_image_opa(o, (lv_opa_t)n, sel);
+        }
     }
     if ((n = jint(def, "opa", -1)) >= 0) lv_obj_set_style_opa(o, (lv_opa_t)n, sel);
     if ((n = jint(def, "radius", -1)) >= 0) lv_obj_set_style_radius(o, n, sel);
@@ -872,15 +1163,17 @@ static void apply_style_props(lv_obj_t *o, const cJSON *def, lv_style_selector_t
     if ((n = jint(def, "outline_width", -1)) >= 0) lv_obj_set_style_outline_width(o, n, sel);
     if ((n = jint(def, "outline_pad", -1)) >= 0) lv_obj_set_style_outline_pad(o, n, sel);
 
-    if ((c = jstr(def, "bg_grad_color"))) lv_obj_set_style_bg_grad_color(o, parse_color(c), sel);
-    if ((c = jstr(def, "bg_grad_dir"))) {
-        lv_grad_dir_t d = LV_GRAD_DIR_NONE;
-        if (!strcmp(c, "hor")) d = LV_GRAD_DIR_HOR;
-        else if (!strcmp(c, "ver")) d = LV_GRAD_DIR_VER;
-        lv_obj_set_style_bg_grad_dir(o, d, sel);
+    if (!screen) {
+        if ((c = jstr(def, "bg_grad_color"))) lv_obj_set_style_bg_grad_color(o, parse_color(c), sel);
+        if ((c = jstr(def, "bg_grad_dir"))) {
+            lv_grad_dir_t d = LV_GRAD_DIR_NONE;
+            if (!strcmp(c, "hor")) d = LV_GRAD_DIR_HOR;
+            else if (!strcmp(c, "ver")) d = LV_GRAD_DIR_VER;
+            lv_obj_set_style_bg_grad_dir(o, d, sel);
+        }
+        if ((n = jint(def, "bg_main_stop", -1)) >= 0) lv_obj_set_style_bg_main_stop(o, n, sel);
+        if ((n = jint(def, "bg_grad_stop", -1)) >= 0) lv_obj_set_style_bg_grad_stop(o, n, sel);
     }
-    if ((n = jint(def, "bg_main_stop", -1)) >= 0) lv_obj_set_style_bg_main_stop(o, n, sel);
-    if ((n = jint(def, "bg_grad_stop", -1)) >= 0) lv_obj_set_style_bg_grad_stop(o, n, sel);
 
     if ((c = jstr(def, "arc_color"))) lv_obj_set_style_arc_color(o, parse_color(c), sel);
     if ((n = jint(def, "arc_opa", -1)) >= 0) lv_obj_set_style_arc_opa(o, (lv_opa_t)n, sel);
@@ -1132,6 +1425,11 @@ static lv_obj_t *create_widget(lv_obj_t *parent, const char *sub, const cJSON *w
             lv_label_set_text(l, txt);
             lv_obj_center(l);
         }
+        /* SquareLine Auto/Man is CHECKABLE; JSON does not export that flag.
+         * Without it the handler always reads unchecked and never stores MANUAL. */
+        if (name_is_sch_automan(w->string) || name_is_sch_automan(widget_bind_name(w))) {
+            lv_obj_add_flag(o, LV_OBJ_FLAG_CHECKABLE);
+        }
     } else if (!strcmp(sub, "textarea")) {
         o = lv_textarea_create(parent);
         const char *txt = jstr(w, "obj_text");
@@ -1144,7 +1442,8 @@ static lv_obj_t *create_widget(lv_obj_t *parent, const char *sub, const cJSON *w
         /* The JSON export omits accepted_chars / max_length, but they matter:
            e.g. the runtime writes " 21.0" and Arial80 has no space glyph, so
            only the design's accepted_chars stops a tofu box being drawn. */
-        const ui_json_input_t *in = ui_json_input_lookup(w->string);
+        const ui_json_input_t *in = ui_json_input_lookup(resolve_live_name(w, sub));
+        if (!in) in = ui_json_input_lookup(w->string);
         if (in) {
             if (in->accepted && in->accepted[0]) lv_textarea_set_accepted_chars(o, in->accepted);
             if (in->max_length > 0) lv_textarea_set_max_length(o, in->max_length);
@@ -1256,10 +1555,13 @@ static bool name_is_handler_resolved(const char *name)
     static const char *const names[] = {
         "wg_enable", "wg_local", "wg_peer", "wg_port", "wg_status",
         "ddns_enable", "ddns_status",
+        "StatusLabel", "DetailTitle", "DetailStatus", "KeyGrid",
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         if (!strcmp(names[i], name)) return true;
     }
+    /* Slot0Label .. Slot9Label — IR refresh writes these by name */
+    if (!strncmp(name, "Slot", 4) && strstr(name, "Label")) return true;
     return false;
 }
 
@@ -1473,6 +1775,20 @@ static void bind_events(lv_obj_t *o, const cJSON *w, bool bridged)
             }
 
             if (!strcmp(act, "screen_change")) {
+                /* Compiled IR handlers already ui_json_render_goto() after
+                 * their own work (set slot / cancel learn / clear). Running
+                 * JSON nav as well would load the destination twice. */
+                const char *wn = w->string ? w->string : "";
+                const char *bn = widget_bind_name(w);
+                if (slot_index_from_name(wn) >= 0 || slot_index_from_name(bn) >= 0) {
+                    continue;
+                }
+                if (!strcmp(wn, "IrBack") || !strcmp(wn, "IrDetailBack") ||
+                    !strcmp(wn, "ClearSlot") ||
+                    (bn && (!strcmp(bn, "IrBack") || !strcmp(bn, "IrDetailBack") ||
+                             !strcmp(bn, "ClearSlot")))) {
+                    continue;
+                }
                 const char *target = jstr(a, "screen");
                 if (!target || !target[0]) continue;
 
@@ -1480,9 +1796,6 @@ static void bind_events(lv_obj_t *o, const cJSON *w, bool bridged)
                 if (!r) continue;
                 snprintf(r->name, sizeof(r->name), "%s", target);
                 r->anim = parse_anim(jstr(a, "anim"));
-                /* the design asks for 500 ms transitions; in JSON mode the
-                 * screen is already built, so a shorter slide feels immediate
-                 * without changing the design files */
                 int speed = jint(a, "speed", 0);
                 if (speed > JSON_NAV_MAX_MS) speed = JSON_NAV_MAX_MS;
                 r->speed = speed;
@@ -1545,10 +1858,16 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
         lv_obj_t *o = create_widget(parent, sub, w);
         if (!o) continue;
 
-        /* the design name is the JSON object key; when the runtime code knows it
-         * (ui_<Name>/uic_<Name>) point those globals at this object instead */
-        ui_json_bind_apply(w->string, o);
+        const char *live = resolve_live_name(w, sub);
+        /* JSON key may be a hub rename; live is the SquareLine name. */
+        ui_json_bind_apply(live, o);
+        if (w->string && live && strcmp(w->string, live) != 0) {
+            ui_json_bind_apply(w->string, o);
+        }
         register_name(w->string, o);
+        if (live && live[0] && (!w->string || strcmp(w->string, live) != 0)) {
+            register_name(live, o);
+        }
 
         if (jbool(w, "no_default_style")) lv_obj_remove_style_all(o);
         if (jbool(w, "hidden")) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
@@ -1564,7 +1883,7 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
             /* hub/export may put text_font on the widget itself, not in style */
             apply_style_props(o, w, LV_PART_MAIN | LV_STATE_DEFAULT);
         }
-        inherit_flags(o, w->string);
+        inherit_flags(o, live ? live : w->string);
         apply_flex(o, w);
 
         const bool one_line_ta = !strcmp(sub, "textarea") && jbool(w, "one_line");
@@ -1631,7 +1950,8 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
         }
         if (!strcmp(sub, "keyboard")) queue_keyboard_link(lv_obj_get_screen(o), o, jstr(w, "textarea"));
 
-        const bool bridged = ui_json_events_lookup(w->string) != NULL;
+        const bool bridged = ui_json_events_lookup(live) != NULL ||
+                             ui_json_events_lookup(w->string) != NULL;
         bind_events(o, w, bridged);
 
         const cJSON *kids = cJSON_GetObjectItem(w, "children");
@@ -1643,7 +1963,7 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
              * keyboard and hide the LVGL caret. */
             if (json_flag_is_false(w, "clickable") || json_flag_is_false(w, "click_focusable")) {
                 hide_textarea_caret(o);
-                watch_focus(w->string, o);
+                watch_focus(live ? live : w->string, o);
             } else {
                 lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
                 lv_obj_add_event_cb(o, textarea_clicked_cb, LV_EVENT_CLICKED, NULL);
@@ -1665,7 +1985,14 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
         }
 
         /* compiled behaviour for this design name (save/apply/scan/set mode…) */
-        bridge_attach(o, w->string);
+        bridge_attach(o, live);
+        if (!ui_json_events_lookup(live) && w->string) bridge_attach(o, w->string);
+        int slot_i = slot_index_from_name(live);
+        if (slot_i < 0) slot_i = slot_index_from_name(w->string);
+        if (slot_i >= 0) {
+            lv_obj_add_event_cb(o, ui_ir_json_slot_clicked, LV_EVENT_CLICKED,
+                                (void *)(uintptr_t)slot_i);
+        }
         apply_json_flags(o, w);
 
 #if UI_JSON_DEBUG_LAYOUT
@@ -1689,6 +2016,7 @@ static lv_obj_t *build_screen(const char *name)
         ESP_LOGE(TAG, "screen %s: invalid JSON", name);
         return NULL;
     }
+    snprintf(s_building, sizeof(s_building), "%s", name);
 
     lv_obj_t *scr = lv_obj_create(NULL);
     if (!scr) {
@@ -1704,26 +2032,8 @@ static lv_obj_t *build_screen(const char *name)
                         lv_display_get_vertical_resolution(disp));
     }
 
-    const char *bg = jstr(root, "bg_color");
-    if (bg) {
-        lv_obj_set_style_bg_color(scr, parse_color(bg), LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
-    }
-    /* bg_image present and non-empty: that bitmap (factory name is "background").
-     * bg_image "": colour only. Field omitted: legacy compiled wallpaper. */
-    const cJSON *bg_image_item = cJSON_GetObjectItem(root, "bg_image");
-    if (cJSON_IsString(bg_image_item)) {
-        if (bg_image_item->valuestring && bg_image_item->valuestring[0]) {
-            lv_image_dsc_t *img = get_image(bg_image_item->valuestring);
-            if (img) {
-                lv_obj_set_style_bg_image_src(scr, img, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_bg_image_opa(scr, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
-            }
-        }
-    } else {
-        lv_obj_set_style_bg_image_src(scr, &ui_img_background, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_image_opa(scr, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
-    }
+    json_wallpaper_install();
+    json_screen_no_bg(scr);
 
     const cJSON *widgets = cJSON_GetObjectItem(root, "widgets");
     collect_targets(root);
@@ -1742,6 +2052,8 @@ static lv_obj_t *build_screen(const char *name)
         bind_events(scr, top, ui_json_events_lookup(top->string) != NULL);
         bridge_attach(scr, top->string);
     }
+    json_screen_no_bg(scr);
+    lv_obj_add_event_cb(scr, json_intro_cb, LV_EVENT_SCREEN_LOADED, NULL);
 
     /* Position everything whose place depends on a measured size.  Doing it here
      * rather than after the screen is shown means the *prewarmed* screens are
@@ -1750,6 +2062,7 @@ static lv_obj_t *build_screen(const char *name)
      * deployed set (holiday_calender, wireguard, ddns) rendered their
      * content-sized labels at the parent's origin. */
     cJSON_Delete(root);
+    s_building[0] = '\0';
     settle_content(scr);
     ESP_LOGI(TAG, "built screen %s", name);
 #if UI_JSON_DEBUG_LAYOUT
@@ -1787,10 +2100,13 @@ static lv_obj_t *get_screen(const char *name)
 
 static void free_images(void)
 {
+    if (s_wallpaper_img && lv_obj_is_valid(s_wallpaper_img)) {
+        lv_image_set_src(s_wallpaper_img, NULL);
+    }
     for (int i = 0; i < s_image_count; i++) {
         lv_image_cache_drop(&s_images[i].dsc);
         lv_image_header_cache_drop(&s_images[i].dsc);
-        if (s_images[i].pixels) free(s_images[i].pixels);
+        if (s_images[i].pixels) heap_caps_free(s_images[i].pixels);
         s_images[i].pixels = NULL;
     }
     s_image_count = 0;
@@ -1798,6 +2114,12 @@ static void free_images(void)
 
 static void delete_screens(void)
 {
+    if (s_nav_unlock_tmr) {
+        lv_timer_delete(s_nav_unlock_tmr);
+        s_nav_unlock_tmr = NULL;
+    }
+    s_nav_lock = false;
+    s_nav_qvalid = false;
     /* widgets referenced by name from the runtime code go back to the compiled
      * objects so those pointers never dangle */
     ui_json_bind_restore();
@@ -1898,6 +2220,7 @@ static void apply_dirty(void)
         if (s_screens[idx].scr == active && !blank) {
             blank = lv_obj_create(NULL);
             if (blank) {
+                json_screen_no_bg(blank);
                 lv_screen_load(blank);
                 active = blank;
             }
@@ -1983,7 +2306,10 @@ static void reload_ui(void)
 
     /* hold the display while everything is rebuilt */
     lv_obj_t *blank = lv_obj_create(NULL);
-    if (blank) lv_screen_load(blank);
+    if (blank) {
+        json_screen_no_bg(blank);
+        lv_screen_load(blank);
+    }
     delete_screens();
     free_images();
 
@@ -2102,7 +2428,8 @@ static void show_compiled_ui(void)
     }
     s_wait_scr = lv_obj_create(NULL);
     if (s_wait_scr) {
-        lv_obj_set_style_bg_color(s_wait_scr, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+        json_wallpaper_install();
+        json_screen_no_bg(s_wait_scr);
         lv_obj_t *lbl = lv_label_create(s_wait_scr);
         lv_label_set_text(lbl, msg);
         lv_obj_center(lbl);
@@ -2123,6 +2450,7 @@ static bool apply_cb(const char *slot, int revision)
 void ui_json_render_register(void)
 {
     mode_load();
+    json_wallpaper_install();
     ui_json_bind_snapshot();
     screen_deploy_set_ui_hooks(status_cb, apply_cb);
     screen_deploy_set_ui_mode_hook(mode_set);
@@ -2147,6 +2475,11 @@ void ui_json_render_register(void)
 bool ui_json_render_active(void)
 {
     return s_active;
+}
+
+bool ui_json_render_busy(void)
+{
+    return s_nav_lock;
 }
 
 bool ui_json_render_goto(const char *screen_name)
@@ -2223,6 +2556,7 @@ static void prewarm_service(void)
      * diagnostics */
     if (s_dbg_on) return;
 #endif
+    if (s_nav_lock) return;
     if (s_prewarm_count == 0) {
         prewarm_reset();
         return;
@@ -2352,7 +2686,7 @@ void ui_json_render_service(void)
     taskENTER_CRITICAL(&s_lock);
     has_dirty = (s_dirty_n > 0);
     taskEXIT_CRITICAL(&s_lock);
-    if (has_dirty) {
+    if (has_dirty && !s_nav_lock) {
         apply_dirty();
     }
 
@@ -2370,7 +2704,7 @@ void ui_json_render_service(void)
         snprintf(target, sizeof(target), "%s", s_goto);
         s_goto_req = false;
         taskEXIT_CRITICAL(&s_lock);
-        navigate(target, LV_SCREEN_LOAD_ANIM_NONE, 0);
+        navigate(target, LV_SCREEN_LOAD_ANIM_NONE, 0, 0);
     }
 
     /* The store becomes "ready" before the default screens are seeded, so the
