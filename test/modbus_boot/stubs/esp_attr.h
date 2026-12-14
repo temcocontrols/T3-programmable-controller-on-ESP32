@@ -1,0 +1,9 @@
+#pragma once
+#define EXT_RAM_BSS_ATTR
+#define EXT_RAM_ATTR
+#define IRAM_ATTR
+#define DRAM_ATTR
+#define RTC_DATA_ATTR
+#define RTC_NOINIT_ATTR
+#define WORD_ALIGNED_ATTR
+#define DMA_ATTR
