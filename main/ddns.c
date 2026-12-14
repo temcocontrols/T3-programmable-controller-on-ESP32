@@ -7,6 +7,7 @@
 
 
 #include <stdio.h>
+#include <stdbool.h>
 #include <string.h>
 #include "esp_log.h"
 #include "esp_http_client.h"
@@ -17,6 +18,7 @@
 
 #include "wifi.h"
 #include "driver/uart.h"
+#include "user_data.h"
 extern uint16_t Test[50];
 
 
@@ -30,8 +32,30 @@ extern uint16_t Test[50];
 //#define DDNS_UPDATE_URL "http://dynupdate.no-ip.com/nic/update?hostname=yourhostname.ddns.net"
 //#define DDNS_UPDATE_URL "https://dynupdate.no-ip.com/nic/update?hostname=yourhostname.ddns.net"
 #define DDNS_UPDATE_URL "http://dynupdate.no-ip.com/nic/update?hostname=yourhostname.ddns.net&myip=1.2.3.4"
-#define DDNS_USERNAME "57440569@qq.com" // 替换为你的用户名
-#define DDNS_PASSWORD "903000lwh" // 替换为你的密码
+
+// Provider credentials come only from device configuration (Setting_Info.reg),
+// never from source, so the firmware image and repository carry no account secret.
+static bool ddns_load_credentials(char *user, size_t user_len, char *pass, size_t pass_len)
+{
+    size_t n;
+
+    if (user_len == 0 || pass_len == 0)
+        return false;
+
+    n = sizeof(Setting_Info.reg.dyndns_user) < user_len - 1 ? sizeof(Setting_Info.reg.dyndns_user) : user_len - 1;
+    memcpy(user, Setting_Info.reg.dyndns_user, n);
+    user[n] = '\0';
+
+    n = sizeof(Setting_Info.reg.dyndns_pass) < pass_len - 1 ? sizeof(Setting_Info.reg.dyndns_pass) : pass_len - 1;
+    memcpy(pass, Setting_Info.reg.dyndns_pass, n);
+    pass[n] = '\0';
+
+    if (user[0] == '\0' || pass[0] == '\0') {
+        memset(pass, 0, pass_len);
+        return false;
+    }
+    return true;
+}
 
 
 
@@ -88,16 +112,29 @@ void dns_lookup_lwip_gethostbyname(const char *domain_name) {
 // 更新动态 DNS 的函数
 void update_ddns(const char *ip_address) {
     char url[256];
+    char ddns_user[sizeof(Setting_Info.reg.dyndns_user) + 1];
+    char ddns_pass[sizeof(Setting_Info.reg.dyndns_pass) + 1];
+
+    if (!ddns_load_credentials(ddns_user, sizeof(ddns_user), ddns_pass, sizeof(ddns_pass))) {
+        ESP_LOGE(TAG, "DDNS update skipped: no provider credentials configured");
+        return;
+    }
+
     snprintf(url, sizeof(url), "%s&myip=%s", DDNS_UPDATE_URL, ip_address);
     const char *domain_name = "temcocontrols.ddns.net";
     esp_http_client_config_t config = {
         .url = url,
-        .username = DDNS_USERNAME,
-        .password = DDNS_PASSWORD,
+        .username = ddns_user,
+        .password = ddns_pass,
 		.auth_type = HTTP_AUTH_TYPE_BASIC, // 使用 HTTP Basic Authentication
     };
 
     esp_http_client_handle_t client = esp_http_client_init(&config);
+    memset(ddns_pass, 0, sizeof(ddns_pass));
+    if (client == NULL) {
+        ESP_LOGE(TAG, "DDNS update failed: client init");
+        return;
+    }
     Test[10]++;
     esp_err_t err = esp_http_client_perform(client);
     if (err == ESP_OK) { Test[11]++;
@@ -116,11 +153,17 @@ void update_ddns(const char *ip_address) {
 /*
 void update_ddns1() {
     char auth_header[120];
-    char auth_data[64];
+    char auth_data[80];
     size_t auth_len;
+    char ddns_user[sizeof(Setting_Info.reg.dyndns_user) + 1];
+    char ddns_pass[sizeof(Setting_Info.reg.dyndns_pass) + 1];
+
+    if (!ddns_load_credentials(ddns_user, sizeof(ddns_user), ddns_pass, sizeof(ddns_pass)))
+        return;
 
     // 构造 "username:password" 格式的字符串
-    snprintf(auth_data, sizeof(auth_data), "%s:%s", DDNS_USERNAME, DDNS_PASSWORD);
+    snprintf(auth_data, sizeof(auth_data), "%s:%s", ddns_user, ddns_pass);
+    memset(ddns_pass, 0, sizeof(ddns_pass));
 
     // 对 "username:password" 进行 Base64 编码
     mbedtls_base64_encode((unsigned char *)auth_header, sizeof(auth_header), &auth_len,
