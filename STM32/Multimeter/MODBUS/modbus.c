@@ -24,6 +24,11 @@ u8 rx_count;
  
 u16 test[300];
 
+#define REGISTER_COUNT		(sizeof(test) / sizeof(test[0]))
+// Largest function 3 quantity Modbus allows; its reply (3 + 250 + 2 bytes)
+// fits uart_send and the u8 length taken by USART_SendDataString.
+#define MAX_READ_QUANTITY	125
+
 
 void USART1_IRQHandler(void)                	//串口1中断服务程序
 {		
@@ -156,7 +161,7 @@ void internalDeal(u16 start_address)
 
 	if(USART_RX_BUF[1] == WRITE_VARIABLES)
 	{
-		if(start_address  <= 1000  )
+		if(start_address < REGISTER_COUNT)
 		{		
 			if(start_address == 16 )
 			{  
@@ -331,6 +336,21 @@ u8 checkData(u16 address)
 	// check that message is one of the following
 	if( (USART_RX_BUF[1]!=READ_VARIABLES) && (USART_RX_BUF[1]!=WRITE_VARIABLES) && (USART_RX_BUF[1]!=MULTIPLE_WRITE) )
 		return 0;
+
+	// internalDeal and responseData index test[] with the request address
+	if(USART_RX_BUF[1] == WRITE_VARIABLES)
+	{
+		if(address >= REGISTER_COUNT)
+			return 0;
+	}
+	else if(USART_RX_BUF[1] == READ_VARIABLES)
+	{
+		u16 quantity = ((u16)USART_RX_BUF[4] << 8) + USART_RX_BUF[5];
+		if(quantity == 0 || quantity > MAX_READ_QUANTITY)
+			return 0;
+		if(address >= REGISTER_COUNT || quantity > REGISTER_COUNT - address)
+			return 0;
+	}
 	// ------------------------------------------------------------------------------------------------------
 		// ------------------------------------------------------------------------------------------------------
 		
