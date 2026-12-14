@@ -2496,6 +2496,8 @@ extern uint16_t current_page;
 esp_err_t save_point_info(uint8_t point_type);
 #define TIMER_INTERVAL 10
 #define TIMER_LED_INTERVAL 100
+/* HUB-only heartbeat LED. GPIO46 is LCD backlight on TSTAT11 — do not use there. */
+#define HUB_HEARTBEAT_GPIO GPIO_NUM_46
 void wifi_Test(void);
 void Check_change_uart(void);
 void check_modbus_slave(void);
@@ -2777,6 +2779,8 @@ void Timer_task(void *pvParameters)
 	TickType_t xLastWakeTime = xTaskGetTickCount();
 	uint16_t count = 0;
 	uint16_t count_1s = 0;
+	uint8_t hub_heartbeat_level = 0;
+	TickType_t hub_heartbeat_last_tick = 0;
 	timezone = 800;
 	Daylight_Saving_Time = 0;
 	if((Modbus.mini_type != PROJECT_HUB) && (Modbus.mini_type != PROJECT_FAN_MODULE)&&(Modbus.mini_type != PROJECT_TRANSDUCER)&&(Modbus.mini_type != PROJECT_POWER_METER)
@@ -2804,6 +2808,19 @@ void Timer_task(void *pvParameters)
 	//Rtc_Set(22,4,26,9,40,10,0); // to be deleted
 	if(Modbus.mini_type == PROJECT_LIGHT_PWM)
 		Light_PWM_Init();
+
+	if(Modbus.mini_type == PROJECT_HUB)
+	{
+		gpio_config_t hb_conf = {
+			.pin_bit_mask = (1ULL << HUB_HEARTBEAT_GPIO),
+			.mode = GPIO_MODE_OUTPUT,
+			.pull_up_en = GPIO_PULLUP_DISABLE,
+			.pull_down_en = GPIO_PULLDOWN_DISABLE,
+			.intr_type = GPIO_INTR_DISABLE,
+		};
+		gpio_config(&hb_conf);
+		gpio_set_level(HUB_HEARTBEAT_GPIO, 0);
+	}
 
 	for (;;)
 	{// 10ms
@@ -2875,6 +2892,19 @@ void Timer_task(void *pvParameters)
 		if(Modbus.mini_type == MINI_TSTAT11)
 		{
 			tstat11_occ_update();
+		}
+
+		if(Modbus.mini_type == PROJECT_HUB)
+		{
+			/* Real 1 s on / 1 s off (do not use system_timer — Timer_task period is tick-based). */
+			TickType_t now = xTaskGetTickCount();
+			if((hub_heartbeat_last_tick == 0) ||
+			   ((now - hub_heartbeat_last_tick) >= pdMS_TO_TICKS(1000)))
+			{
+				hub_heartbeat_last_tick = now;
+				hub_heartbeat_level = !hub_heartbeat_level;
+				gpio_set_level(HUB_HEARTBEAT_GPIO, hub_heartbeat_level);
+			}
 		}
 
 		if(system_timer % 1000  == 0) // 1000ms,  only for test
