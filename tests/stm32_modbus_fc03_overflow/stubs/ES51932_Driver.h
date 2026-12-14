@@ -1,0 +1,3 @@
+#ifndef ES51932_DRIVER_H_STUB
+#define ES51932_DRIVER_H_STUB
+#endif
