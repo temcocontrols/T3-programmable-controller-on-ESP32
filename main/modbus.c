@@ -2080,9 +2080,8 @@ uint16_t read_wifi_data_by_block(uint16_t addr)
    }
    else if(addr >= MODBUS_WIFI_PASS_START && addr <= MODBUS_WIFI_PASS_END)
    {
-      block = (uint16_t *)&SSID_Info.password;
-      item = (addr - MODBUS_WIFI_PASS_START) % 16;  // size is 32
-      return block[item];
+      // Modbus has no authentication; never disclose the station passphrase.
+      return 0;
    }
    else if((addr >= MODBUS_WIFI_IP1) && (addr <= MODBUS_WIFI_IP1 + 3))
    {
@@ -2163,23 +2162,10 @@ static void write_wifi_data_by_block(uint16_t StartAdd,uint8_t HeadLen,uint8_t *
 //      if(pData[HeadLen + 5] == 0)
 //         write_eeprom(EEP_WRITE_WIFI_MAC,0);
    }
-   else if(StartAdd >= MODBUS_WIFI_SSID_START && StartAdd <= MODBUS_WIFI_SSID_END)
+   else if(StartAdd >= MODBUS_WIFI_SSID_START && StartAdd <= MODBUS_WIFI_PASS_END)
    {
-      if((StartAdd - MODBUS_WIFI_SSID_START) % 32 == 0)
-      {
-         memset(&SSID_Info.name,'\0',64);
-         memcpy(&SSID_Info.name,&pData[HeadLen + 7],64);
-      }
-      //save_block(FLASH_BLOCK1_SSID);//save_wifi_info();
-   }
-   else if(StartAdd >= MODBUS_WIFI_PASS_START && StartAdd <= MODBUS_WIFI_PASS_END)
-   {
-      if((StartAdd - MODBUS_WIFI_PASS_START) % 16 == 0)
-      {
-         memset(&SSID_Info.password,'\0',32);
-         memcpy(&SSID_Info.password,&pData[HeadLen + 7],32);
-      }
-      //save_block(FLASH_BLOCK1_SSID);//save_wifi_info();
+      // Modbus has no authentication; station SSID and passphrase are only
+      // set through the provisioning portal (wifi_web_save_credentials).
    }
    else if(StartAdd == MODBUS_WIFI_IP1)
    {
