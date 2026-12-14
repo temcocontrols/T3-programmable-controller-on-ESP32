@@ -5265,14 +5265,6 @@ void Bacnet_Control(void *pvParameters)
 #endif
 
 #if 1//EMAIL
-	/*Email_Setting.reg.smtp_ip[0] = 192;
-	Email_Setting.reg.smtp_ip[1] = 168;
-	Email_Setting.reg.smtp_ip[2] = 0;
-	Email_Setting.reg.smtp_ip[3] = 7;
-	Email_Setting.reg.smtp_port = 25;
-	memcpy(Email_Setting.reg.email_address,"chelsea@temcocontrols.com",26);
-	memcpy(Email_Setting.reg.To1Addr,"chelsea@temcocontrols.com",26);
-	memcpy(Email_Setting.reg.password,"u6flh?lO",9);*/
 	Email_Setting.reg.secure_connection_type = 0; // no ssl
 //	Email_Setting.reg.smtp_type = 1;
 	flag_sendemail = 0;
