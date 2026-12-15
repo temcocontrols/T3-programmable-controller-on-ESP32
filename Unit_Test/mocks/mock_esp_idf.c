@@ -165,8 +165,14 @@ int nvs_get_u8(nvs_handle_t handle, const char* key, uint8_t* out_value) {
     if (out_value) *out_value = 0;
     return ESP_OK;
 }
+const char *mock_saved_uint8_key;
+uint8_t mock_saved_uint8_value;
+unsigned int mock_saved_uint8_count;
 int nvs_set_u8(nvs_handle_t handle, const char* key, uint8_t value) {
-    (void)handle; (void)key; (void)value;
+    (void)handle;
+    mock_saved_uint8_key = key;
+    mock_saved_uint8_value = value;
+    mock_saved_uint8_count++;
     return ESP_OK;
 }
 int nvs_get_blob(nvs_handle_t handle, const char* key, void* out_value, size_t* length) {

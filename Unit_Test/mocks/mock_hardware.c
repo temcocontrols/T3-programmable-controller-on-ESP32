@@ -86,15 +86,6 @@ void check_output_priority_array(U8_T i, U8_T HOA) { (void)i; (void)HOA; }
 void save_block(void) {}
 void esp_retboot(void) {}
 void save_wifi_info(void) {}
-const char *mock_saved_uint8_key;
-uint8_t mock_saved_uint8_value;
-unsigned int mock_saved_uint8_count;
-esp_err_t save_uint8_to_flash(const char* key, uint8_t value) {
-    mock_saved_uint8_key = key;
-    mock_saved_uint8_value = value;
-    mock_saved_uint8_count++;
-    return ESP_OK;
-}
 void Save_Lcd_config(void) {}
 
 void write_airlab_by_block(uint16_t addr, uint8_t HeadLen, uint8_t *pData) { (void)addr; (void)HeadLen; (void)pData; }
