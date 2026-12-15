@@ -6,7 +6,9 @@
 #include "esp_attr.h"
 #include "bacnet.h"
 
+#ifndef NEW_IO
 #define NEW_IO  0
+#endif
 
 Str_points_ptr put_io_buf(Point_type_equate type, uint8 point);
 

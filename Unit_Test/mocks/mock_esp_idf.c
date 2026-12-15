@@ -205,6 +205,10 @@ static esp_partition_t dummy_partition = {
     .address = 0x10000,
     .size = 0x20000
 };
+uint8_t mock_partition_fill = 0;
+uint32_t mock_partition_data_offset = 0;
+const void *mock_partition_data = NULL;
+size_t mock_partition_data_size = 0;
 
 const esp_partition_t* esp_partition_find_first(esp_partition_type_t type, esp_partition_subtype_t subtype, const char* label) {
     (void)type; (void)subtype; (void)label;
@@ -222,9 +226,13 @@ esp_err_t esp_partition_write(const esp_partition_t* partition, uint32_t dst_off
 }
 
 esp_err_t esp_partition_read(const esp_partition_t* partition, uint32_t src_offset, void* dst, uint32_t size) {
-    (void)partition; (void)src_offset; (void)dst; (void)size;
+    (void)partition;
     if (dst) {
-        memset(dst, 0, size);
+        memset(dst, mock_partition_fill, size);
+        if (mock_partition_data && src_offset == mock_partition_data_offset &&
+            size <= mock_partition_data_size) {
+            memcpy(dst, mock_partition_data, size);
+        }
     }
     return ESP_OK;
 }

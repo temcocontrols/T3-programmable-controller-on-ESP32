@@ -19,9 +19,13 @@ EXT_RAM_BSS_ATTR Str_variable_point vars[MAX_VARS + 12];
  */
 void bacnet_io_buffers_bind(void)
 {
+	memset(inputs, 0, sizeof(inputs));
+	memset(outputs, 0, sizeof(outputs));
+	memset(vars, 0, sizeof(vars));
 	new_inputs = inputs;
 	new_outputs = outputs;
 	new_vars = vars;
+	init_bound_io_defaults();
 }
 #endif
 

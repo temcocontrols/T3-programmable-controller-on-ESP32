@@ -1989,9 +1989,7 @@ void set_default_parameters(void)
 	save_uint16_to_flash(FLASH_WRITE_FLASH,0);
 	save_uint8_to_flash(FLASH_FIX_COM_CONFIG,1);
 #if NEW_IO
-	new_inputs = NULL;
-	new_outputs = NULL;
-	new_vars = NULL;
+	bacnet_io_buffers_bind();
 #endif
 	Bacnet_Initial_Data();
 

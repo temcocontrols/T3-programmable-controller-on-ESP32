@@ -35,6 +35,71 @@ extern uint8_t mock_saved_uint8_value;
 extern unsigned int mock_saved_uint8_count;
 extern unsigned int mock_save_point_info_count;
 
+#if NEW_IO
+extern Str_in_point inputs[];
+extern Str_out_point outputs[];
+extern void Flash_Inital(void);
+extern void read_point_info(void);
+extern uint8_t mock_partition_fill;
+extern uint32_t mock_partition_data_offset;
+extern const void *mock_partition_data;
+extern size_t mock_partition_data_size;
+
+void test_bound_io_defaults(void) {
+    max_inputs = max_outputs = max_vars = 0;
+    bacnet_io_buffers_bind();
+    TEST_ASSERT_EQUAL_PTR(inputs, new_inputs);
+    TEST_ASSERT_EQUAL_PTR(outputs, new_outputs);
+    TEST_ASSERT_EQUAL_PTR(vars, new_vars);
+    TEST_ASSERT_EQUAL_UINT8(1, inputs[MAX_INS - 1].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(1, outputs[0].range);
+    TEST_ASSERT_EQUAL_UINT8(0, outputs[0].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(4, outputs[12].range);
+    TEST_ASSERT_EQUAL_UINT8(1, outputs[12].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(1, vars[MAX_VARS - 1].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(2, vars[MAX_VARS - 1].unused);
+
+    max_inputs = MAX_INS;
+    max_outputs = MAX_OUTS;
+    max_vars = MAX_VARS;
+    Modbus.mini_type = MINI_TSTAT11;
+    mock_partition_fill = 0xff;
+    Flash_Inital();
+    read_point_info();
+    TEST_ASSERT_EQUAL_UINT8(Humidty, inputs[1].range);
+    TEST_ASSERT_EQUAL_UINT8(CO2_PPM, inputs[2].range);
+    TEST_ASSERT_EQUAL_UINT8(TVOC_PPB, inputs[3].range);
+    TEST_ASSERT_EQUAL_UINT8(1, inputs[1].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(1, inputs[2].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(1, inputs[3].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(0, inputs[4].digital_analog);
+
+    static Str_in_point saved_inputs[MAX_INS];
+    memcpy(saved_inputs, inputs, sizeof(saved_inputs));
+    saved_inputs[1].digital_analog = 0;
+    saved_inputs[1].value = 1234;
+    mock_partition_data_offset = MAX_OUTS * sizeof(Str_out_point);
+    mock_partition_data = saved_inputs;
+    mock_partition_data_size = sizeof(saved_inputs);
+    bacnet_io_buffers_bind();
+    read_point_info();
+    TEST_ASSERT_EQUAL_UINT8(0, inputs[1].digital_analog);
+    TEST_ASSERT_EQUAL_INT32(1234, inputs[1].value);
+    mock_partition_data = NULL;
+    mock_partition_fill = 0;
+
+    inputs[1].digital_analog = 0;
+    inputs[1].control = 0;
+    bacnet_io_buffers_bind();
+    TEST_ASSERT_EQUAL_UINT8(1, inputs[1].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(1, inputs[1].control);
+}
+#endif
+
+void test_firmware_revision_encoding(void) {
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(6909, SOFTREV);
+}
+
 void test_bacnet_trendlog_blob_size(void) {
     mock_nvs_blob_key = NULL;
     mock_nvs_blob_value = NULL;

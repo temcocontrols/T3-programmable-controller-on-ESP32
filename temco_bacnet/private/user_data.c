@@ -413,6 +413,87 @@ uint16_t get_network_number(void)
 	return Modbus.network_number;
 }
 
+#if NEW_IO
+static void init_input_defaults(Str_in_point *inputs, uint16_t count)
+{
+	Str_points_ptr ptr;
+	uint16_t i;
+	ptr.pin = inputs;
+	for( i=0; i< count; i++, ptr.pin++ )
+	{
+		ptr.pin->value = 0;
+		sprintf((S8_T *)&ptr.pin->description,"newIN %d",(U16_T)(i + 1));
+		ptr.pin->filter = DEFAULT_FILTER;  /* (3 bits; 0=1,1=2,2=4,3=8,4=16,5=32, 6=64,7=128,)*/
+		ptr.pin->decom = 0;	   /* (1 bit; 0=ok, 1=point decommissioned)*/
+//		ptr.pin->sen_on = 1;/* (1 bit)*/
+//		ptr.pin->sen_off = 1;  /* (1 bit)*/
+		ptr.pin->control = 1; /*  (1 bit; 0=OFF, 1=ON)*/
+		ptr.pin->auto_manual = 0; /* (1 bit; 0=auto, 1=manual)*/
+		ptr.pin->digital_analog = 1; /* (1 bit; 1=analog, 0=digital)*/
+		ptr.pin->calibration_sign = 1;; /* (1 bit; sign 0=positiv 1=negative )*/
+//		ptr.pin->calibration_increment = 1;; /* (1 bit;  0=0.1, 1=1.0)*/
+		ptr.pin->calibration_hi = 0;  /* (8 bits; -25.6 to 25.6 / -256 to 256 )*/
+		ptr.pin->calibration_lo = 0;
+//		memcpy(ptr.pin->label,'\0',9);
+		ptr.pin->range = 0;
+
+		sprintf((S8_T *)&ptr.pin->label,"newIN%d",(U16_T)(i + 1));
+	}
+}
+
+static void init_output_defaults(Str_out_point *outputs, uint16_t count)
+{
+	Str_points_ptr ptr;
+	uint16_t i;
+	ptr.pout = outputs;
+	for( i = 0; i< count; i++, ptr.pout++ )
+	{
+		ptr.pout->value = 0;
+		ptr.pout->range = 0;
+		ptr.pout->digital_analog = 0;
+
+		if((i >= 0) && (i < 12))
+		{
+			ptr.pout->range = 1; // off-on
+			ptr.pout->digital_analog = 0;
+		}
+		else if((i >= 12) && (i < 24))
+		{
+			ptr.pout->range = 4;  // 0-100%
+			ptr.pout->digital_analog = 1;
+		}
+
+		sprintf((S8_T *)&ptr.pout->description,"newOUT%d",(U16_T)(i + 1));
+		sprintf((S8_T *)&ptr.pout->label,"OUT%d",(U16_T)(i + 1));
+		ptr.pout->auto_manual = 0;
+	}
+}
+
+static void init_var_defaults(Str_variable_point *vars, uint16_t count)
+{
+	Str_points_ptr ptr;
+	uint16_t i;
+	ptr.pvar = vars;
+	for( i = 0; i < count; i++, ptr.pvar++ )
+	{
+		ptr.pvar->value = 0;
+		ptr.pvar->auto_manual = 0;
+		ptr.pvar->digital_analog = 1; //analog point
+		ptr.pvar->unused = 2;
+		ptr.pvar->range = 0;
+		sprintf((S8_T *)&ptr.pvar->description,"newVAR%d",(U16_T)(i + 1));
+		sprintf((S8_T *)&ptr.pvar->label,"VAR%d",(U16_T)(i + 1));
+	}
+}
+
+void init_bound_io_defaults(void)
+{
+	init_input_defaults(new_inputs, MAX_INS);
+	init_output_defaults(new_outputs, MAX_OUTS);
+	init_var_defaults(new_vars, MAX_VARS);
+}
+#endif
+
 void init_panel(void)
 {
 	uint16_t i,j;
@@ -430,72 +511,19 @@ void init_panel(void)
 	if(new_inputs == NULL)
 	{
 		new_inputs = malloc(max_inputs *sizeof(Str_in_point));
-		// tbd: check maclloc
-		ptr.pin = new_inputs;
-
-		for( i=0; i< max_inputs; i++, ptr.pin++ )
-		{
-			ptr.pin->value = 0;
-			sprintf((S8_T *)&ptr.pin->description,"newIN %d",(U16_T)(i + 1));
-			ptr.pin->filter = DEFAULT_FILTER;  /* (3 bits; 0=1,1=2,2=4,3=8,4=16,5=32, 6=64,7=128,)*/
-			ptr.pin->decom = 0;	   /* (1 bit; 0=ok, 1=point decommissioned)*/
-	//		ptr.pin->sen_on = 1;/* (1 bit)*/
-	//		ptr.pin->sen_off = 1;  /* (1 bit)*/
-			ptr.pin->control = 1; /*  (1 bit; 0=OFF, 1=ON)*/
-			ptr.pin->auto_manual = 0; /* (1 bit; 0=auto, 1=manual)*/
-			ptr.pin->digital_analog = 1; /* (1 bit; 1=analog, 0=digital)*/
-			ptr.pin->calibration_sign = 1;; /* (1 bit; sign 0=positiv 1=negative )*/
-	//		ptr.pin->calibration_increment = 1;; /* (1 bit;  0=0.1, 1=1.0)*/
-			ptr.pin->calibration_hi = 0;  /* (8 bits; -25.6 to 25.6 / -256 to 256 )*/
-			ptr.pin->calibration_lo = 0;
-	//		memcpy(ptr.pin->label,'\0',9);
-			ptr.pin->range = 0;
-
-			sprintf((S8_T *)&ptr.pin->label,"newIN%d",(U16_T)(i + 1));
-		}
+		init_input_defaults(new_inputs, max_inputs);
 	}
 
 	if(new_outputs == NULL)
 	{
 		new_outputs = malloc(max_outputs *sizeof(Str_out_point));
-		ptr.pout = new_outputs;
-		for( i = 0; i< max_outputs; i++, ptr.pout++ )
-		{
-			ptr.pout->value = 0;
-			ptr.pout->range = 0;
-			ptr.pout->digital_analog = 0;
-
-			if((i >= 0) && (i < 12))
-			{
-				ptr.pout->range = 1; // off-on
-				ptr.pout->digital_analog = 0;
-			}
-			else if((i >= 12) && (i < 24))
-			{
-				ptr.pout->range = 4;  // 0-100%
-				ptr.pout->digital_analog = 1;
-			}
-
-			sprintf((S8_T *)&ptr.pout->description,"newOUT%d",(U16_T)(i + 1));
-			sprintf((S8_T *)&ptr.pout->label,"OUT%d",(U16_T)(i + 1));
-			ptr.pout->auto_manual = 0;
-		}
+		init_output_defaults(new_outputs, max_outputs);
 	}
 
 	if(new_vars == NULL)
 	{
 		new_vars = malloc(max_vars *sizeof(Str_variable_point));
-		ptr.pvar = new_vars;
-		for( i = 0; i < max_vars; i++, ptr.pvar++ )
-		{
-			ptr.pvar->value = 0;
-			ptr.pvar->auto_manual = 0;
-			ptr.pvar->digital_analog = 1; //analog point
-			ptr.pvar->unused = 2;
-			ptr.pvar->range = 0;
-			sprintf((S8_T *)&ptr.pvar->description,"newVAR%d",(U16_T)(i + 1));
-			sprintf((S8_T *)&ptr.pvar->label,"VAR%d",(U16_T)(i + 1));
-		}
+		init_var_defaults(new_vars, max_vars);
 	}
 
 #else
