@@ -512,7 +512,7 @@ extern EXT_RAM_BSS_ATTR Str_Gsm_status_point gsm_status_point;
 extern EXT_RAM_BSS_ATTR Str_Mqtt_point mqtt_point;
 extern EXT_RAM_BSS_ATTR Str_Snmp_point snmp_point;
 
-extern EXT_RAM_BSS_ATTR Str_variable_point		 		 vars[MAX_VARS];
+extern EXT_RAM_BSS_ATTR Str_variable_point		 		 vars[MAX_VARS + 12];
 extern EXT_RAM_BSS_ATTR Str_controller_point 	 			 controllers[MAX_CONS];
 extern EXT_RAM_BSS_ATTR Str_totalizer_point           totalizers[MAX_TOTALIZERS];
 extern EXT_RAM_BSS_ATTR Str_monitor_point		 				 monitors[MAX_MONITORS];

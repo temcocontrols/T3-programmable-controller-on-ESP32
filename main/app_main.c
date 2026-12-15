@@ -4859,7 +4859,9 @@ void app_main()
 	SW_REV = SOFTREV;
 	count_reboot = 0;
 	Set_Device_Stage(DEVICE_STAGE_INIT);
-	bacnet_io_buffers_bind(); /* IDF bacnet NEW_IO=1 needs new_* before Count_* */
+#if NEW_IO
+	bacnet_io_buffers_bind();
+#endif
 	Bacnet_Initial_Data();
 	read_default_from_flash();
 

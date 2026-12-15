@@ -180,8 +180,14 @@ int nvs_get_blob(nvs_handle_t handle, const char* key, void* out_value, size_t* 
     }
     return ESP_OK;
 }
+const char *mock_nvs_blob_key;
+const void *mock_nvs_blob_value;
+size_t mock_nvs_blob_length;
 int nvs_set_blob(nvs_handle_t handle, const char* key, const void* value, size_t length) {
-    (void)handle; (void)key; (void)value; (void)length;
+    (void)handle;
+    mock_nvs_blob_key = key;
+    mock_nvs_blob_value = value;
+    mock_nvs_blob_length = length;
     return ESP_OK;
 }
 int nvs_commit(nvs_handle_t handle) { (void)handle; return ESP_OK; }

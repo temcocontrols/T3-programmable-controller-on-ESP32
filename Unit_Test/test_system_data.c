@@ -2,6 +2,7 @@
 #include "define.h"
 #include "controls.h"
 #include "bacnet.h"
+#include "user_data.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
@@ -22,6 +23,40 @@ extern STR_REMOTE_PANEL_DB remote_panel_db[];
 extern U8_T remote_panel_num;
 extern U8_T panel_number;
 extern Str_variable_point vars[];
+
+extern uint16_t flash_trendlog_num[MAX_MONITORS * 2];
+extern void save_flash_trendlog_num(void);
+extern void save_TemcoAV_value(uint16_t index, uint32_t value);
+extern const char *mock_nvs_blob_key;
+extern const void *mock_nvs_blob_value;
+extern size_t mock_nvs_blob_length;
+extern const char *mock_saved_uint8_key;
+extern uint8_t mock_saved_uint8_value;
+extern unsigned int mock_saved_uint8_count;
+extern unsigned int mock_save_point_info_count;
+
+void test_bacnet_trendlog_blob_size(void) {
+    mock_nvs_blob_key = NULL;
+    mock_nvs_blob_value = NULL;
+    mock_nvs_blob_length = 0;
+    save_flash_trendlog_num();
+    TEST_ASSERT_EQUAL_STRING("TRENDLOG_NUM", mock_nvs_blob_key);
+    TEST_ASSERT_EQUAL_PTR(flash_trendlog_num, mock_nvs_blob_value);
+    TEST_ASSERT_EQUAL_UINT(sizeof(flash_trendlog_num), mock_nvs_blob_length);
+}
+
+void test_bacnet_config_writes_do_not_save_points(void) {
+    const char *keys[] = {"MODBUS_ID", "BAUD_RATE", "UART0_CONFIG"};
+    for (uint16_t i = 0; i < 3; i++) {
+        mock_saved_uint8_count = 0;
+        mock_save_point_info_count = 0;
+        save_TemcoAV_value(i, i + 1);
+        TEST_ASSERT_EQUAL_UINT(1, mock_saved_uint8_count);
+        TEST_ASSERT_EQUAL_STRING(keys[i], mock_saved_uint8_key);
+        TEST_ASSERT_EQUAL_UINT8(i + 1, mock_saved_uint8_value);
+        TEST_ASSERT_EQUAL_UINT(0, mock_save_point_info_count);
+    }
+}
 
 void test_local_points_database(void) {
     Point p = {0};

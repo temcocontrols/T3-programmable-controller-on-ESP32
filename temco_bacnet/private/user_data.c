@@ -135,7 +135,7 @@ Str_variable_point 	*new_vars = NULL;
 #else
 EXT_RAM_BSS_ATTR 	Str_in_point  			inputs[MAX_INS];// _at_ 0x20000;
 EXT_RAM_BSS_ATTR 	Str_out_point 			outputs[MAX_OUTS];//_at_ 0x22000;
-EXT_RAM_BSS_ATTR 	Str_variable_point		vars[MAX_VARS];// _at_ 0x18000;
+EXT_RAM_BSS_ATTR 	Str_variable_point		vars[MAX_VARS + 12];// _at_ 0x18000;
 #endif
 
 
