@@ -179,6 +179,9 @@ void Get_Pkt_Bac_to_Modbus(Str_user_data_header * header)
 	}
 	else if(header->command == WRITE_BACNET_TO_MDOBUS)
 	{
+		if(header->total_length > sizeof(bacnet_to_modbus) + 7 ||
+			header->total_length + 2 > sizeof(buf))
+			return;
 		if(header->total_length - 7 > 2) // muti-write
 		{
 			buf[1] = 0x10;
@@ -204,6 +207,54 @@ void Get_Pkt_Bac_to_Modbus(Str_user_data_header * header)
 	buf[len + 1] = (U8_T)(crc_check);	
 	responseCmd(4/*BAC_TO_MODBUS*/,buf);	// get bacnet_to_modbus
 
+}
+
+/* Bind ptr to obj[idx] and record how many bytes of obj remain from there. */
+#define PT_BIND_ELEM(obj, idx) do { \
+	if((size_t)(idx) < sizeof(obj) / sizeof((obj)[0])) { \
+		ptr = (uint8_t *)&(obj)[idx]; \
+		dst_avail = sizeof(obj) - (size_t)(idx) * sizeof((obj)[0]); \
+	} } while(0)
+
+#define PT_BIND_WHOLE(obj) do { \
+	ptr = (uint8_t *)&(obj); \
+	dst_avail = sizeof(obj); \
+	} while(0)
+
+/* Bytes of the IN/OUT/VAR entries start..end, or 0 unless put_io_buf maps every
+   one of them to consecutive entries of its table (it returns a scratch entry
+   for an index past the table). */
+static size_t pt_io_avail(Point_type_equate type, uint8_t start, uint8_t end)
+{
+	Str_points_ptr first;
+	Str_points_ptr last;
+	size_t n;
+	if(start > end)
+		return 0;
+	n = (size_t)(end - start);
+	first = put_io_buf(type, start);
+	last = put_io_buf(type, end);
+	if(type == IN)
+	{
+#if !NEW_IO
+		if(end >= MAX_INS) return 0;
+#endif
+		if(first.pin == NULL || last.pin != first.pin + n) return 0;
+		return (n + 1) * sizeof(Str_in_point);
+	}
+	if(type == OUT)
+	{
+#if !NEW_IO
+		if(end >= MAX_OUTS) return 0;
+#endif
+		if(first.pout == NULL || last.pout != first.pout + n) return 0;
+		return (n + 1) * sizeof(Str_out_point);
+	}
+#if !NEW_IO
+	if(end >= MAX_VARS) return 0;
+#endif
+	if(first.pvar == NULL || last.pvar != first.pvar + n) return 0;
+	return (n + 1) * sizeof(Str_variable_point);
 }
 
 
@@ -1310,6 +1361,7 @@ void handler_private_transfer(
 		Str_user_data_header	private_header;	
 		BACNET_OCTET_STRING Temp_CS;	
 		uint8_t* ptr = NULL;
+		size_t dst_avail = 0;
 		uint8_t test_value[MAX_APDU] = { 0 };
 		int len = 0;
 		int private_data_len = 0;
@@ -1333,6 +1385,7 @@ void handler_private_transfer(
 	 uint32_t len_value_type;
 //   decode ptransfer
 		delay_write_setting = 0;
+		Temp_CS.length = 0;
 		
 		if(protocal < 0xa0)  // mstp or bip
 		{
@@ -1346,19 +1399,24 @@ void handler_private_transfer(
 					&tag_number, &len_value_type);
 			iLen += tag_len;
 
-			if(tag_number == BACNET_APPLICATION_TAG_OCTET_STRING)
-			{
-				decode_octet_string(&rec_data.serviceParameters[iLen], len_value_type,&Temp_CS);
-			}
+			if(tag_number != BACNET_APPLICATION_TAG_OCTET_STRING ||
+				len_value_type > (uint32_t)(rec_data.serviceParametersLen - iLen) ||
+				decode_octet_string(&rec_data.serviceParameters[iLen], len_value_type,&Temp_CS) != (int)len_value_type)
+				return;
 			private_data.vendorID =  rec_data.vendorID;
 			private_data.serviceNumber = rec_data.serviceNumber;
 		}
 		else  // TEMCO modbus private
 		{	
-			if((apdu[7] + apdu[8] * 256) > (MAX_APDU - 6)) 
-				return;			
+			unsigned declared;
+			if(apdu_len < 9)
+				return;
+			declared = apdu[7] + apdu[8] * 256;
+			if(declared > MAX_OCTET_STRING_BYTES || declared > apdu_len - 7)
+				return;
 			
-			memcpy(&Temp_CS.value[0],&apdu[7],apdu[7] + apdu[8] * 256);				
+			memcpy(&Temp_CS.value[0],&apdu[7],declared);
+			Temp_CS.length = declared;
 			
 		}
 
@@ -1430,113 +1488,124 @@ void handler_private_transfer(
 			switch(command)
 			{
 				case WRITE_BACNET_TO_MDOBUS:
-					ptr = (uint8_t *)(&bacnet_to_modbus);				
+					PT_BIND_WHOLE(bacnet_to_modbus);
 					break;
 				case WRITEINPUT_T3000:
-					sptr = put_io_buf(IN,private_header.point_start_instance);
-					ptr =  (uint8_t *)sptr.pin;
-					break;	
+					dst_avail = pt_io_avail(IN,private_header.point_start_instance,private_header.point_end_instance);
+					if(dst_avail > 0)
+					{
+						sptr = put_io_buf(IN,private_header.point_start_instance);
+						ptr =  (uint8_t *)sptr.pin;
+					}
+					break;
 				case WRITEOUTPUT_T3000:
-					sptr = put_io_buf(OUT,private_header.point_start_instance);
-					ptr =  (uint8_t *)sptr.pout;
+					dst_avail = pt_io_avail(OUT,private_header.point_start_instance,private_header.point_end_instance);
+					if(dst_avail > 0)
+					{
+						sptr = put_io_buf(OUT,private_header.point_start_instance);
+						ptr =  (uint8_t *)sptr.pout;
+					}
 					break;
 				case WRITEVARIABLE_T3000:        /* write variables  */
-					sptr = put_io_buf(VAR,private_header.point_start_instance);
-					ptr =  (uint8_t *)sptr.pvar;
+					dst_avail = pt_io_avail(VAR,private_header.point_start_instance,private_header.point_end_instance);
+					if(dst_avail > 0)
+					{
+						sptr = put_io_buf(VAR,private_header.point_start_instance);
+						ptr =  (uint8_t *)sptr.pvar;
+					}
 					break;
-			 	case WRITEWEEKLYROUTINE_T3000:         /* write weekly routines*/
+				case WRITEWEEKLYROUTINE_T3000:
 					if(private_header.point_end_instance <= MAX_WR)
-					ptr = (uint8_t *)(&weekly_routines[private_header.point_start_instance]);
-					//check_weekly_routines();
+					PT_BIND_ELEM(weekly_routines, private_header.point_start_instance);
 					break;
-			 	case WRITEANNUALROUTINE_T3000:         /* write annual routines*/
+				case WRITEANNUALROUTINE_T3000:
 					if(private_header.point_end_instance <= MAX_AR)
-					ptr = (uint8_t *)(&annual_routines[private_header.point_start_instance]);
-					//check_annual_routines();
+					PT_BIND_ELEM(annual_routines, private_header.point_start_instance);
 					break;
-			 	case WRITEPROGRAM_T3000:
+				case WRITEPROGRAM_T3000:
 					if(private_header.point_end_instance <= MAX_PRGS)
-					ptr = (uint8_t *)(&programs[private_header.point_start_instance]);
-					break;	
+					PT_BIND_ELEM(programs, private_header.point_start_instance);
+					break;
 				case WRITEPROGRAMCODE_T3000:
-					if(private_header.point_end_instance <= MAX_PRGS)
-					ptr = (uint8_t *)(&prg_code[private_header.point_start_instance][CODE_ELEMENT * packet_index]);
+					if(private_header.point_end_instance <= MAX_PRGS && private_header.point_start_instance < MAX_PRGS &&
+						(size_t)CODE_ELEMENT * packet_index < sizeof(prg_code[0]))
+					{
+						ptr = (uint8_t *)(&prg_code[private_header.point_start_instance][CODE_ELEMENT * packet_index]);
+						dst_avail = sizeof(prg_code[0]) - (size_t)CODE_ELEMENT * packet_index;
+					}
 					break;
 				case WRITETIMESCHEDULE_T3000:
 					if(private_header.point_end_instance <= MAX_WR)
-					ptr = (uint8_t *)(wr_times[private_header.point_start_instance]);
+					PT_BIND_ELEM(wr_times, private_header.point_start_instance);
 					break;
-				case WRITE_SCHEDULE_FLAG: 
+				case WRITE_SCHEDULE_FLAG:
 					if(private_header.point_end_instance <= MAX_WR)
-					ptr = (uint8_t *)(wr_time_on_off[private_header.point_start_instance]);
+					PT_BIND_ELEM(wr_time_on_off, private_header.point_start_instance);
 					break;
 				case WRITEANNUALSCHEDULE_T3000:
 					if(private_header.point_end_instance <= MAX_AR)
-					ptr = (uint8_t *)(ar_dates[private_header.point_start_instance]);
+					PT_BIND_ELEM(ar_dates, private_header.point_start_instance);
 					break;
 				case WRITETIME_COMMAND:
-					ptr = (uint8_t *)(Rtc2.all);
+					PT_BIND_WHOLE(Rtc2);
 					break;
 				case WRITECONTROLLER_T3000:
 					if(private_header.point_end_instance <= MAX_CONS)
-					ptr = (uint8_t *)&controllers[private_header.point_start_instance];
+					PT_BIND_ELEM(controllers, private_header.point_start_instance);
 					break;
-
-				case WRITEMONITOR_T3000 :
+				case WRITEMONITOR_T3000:
 					if(private_header.point_end_instance <= MAX_MONITORS)
-					ptr = (uint8_t *)&monitors[private_header.point_start_instance];
+					PT_BIND_ELEM(monitors, private_header.point_start_instance);
 					break;
-			 	case WRITESCREEN_T3000  :   //CONTROL_GROUP
+				case WRITESCREEN_T3000:
 					if(private_header.point_end_instance <= MAX_GRPS)
-					ptr = (uint8_t *)&control_groups[private_header.point_start_instance];
+					PT_BIND_ELEM(control_groups, private_header.point_start_instance);
 					break;
 				case WRITEGROUPELEMENTS_T3000:
 					if(private_header.point_end_instance <= MAX_ELEMENTS)
-					ptr = (uint8_t *)(&group_data_new.old_item[private_header.point_start_instance]);
+					PT_BIND_ELEM(group_data_new.old_item, private_header.point_start_instance);
 					break;
 				case WRITE_JSON_SCREEN:
 					if(private_header.point_end_instance <= MAX_GRPS)
-					ptr = (uint8_t *)(&group_data_new.new_item.screen[private_header.point_start_instance]);
+					PT_BIND_ELEM(group_data_new.new_item.screen, private_header.point_start_instance);
 					break;
 				case WRITE_JSON_ITEM:
 					if(private_header.point_end_instance <= MAX_ELEMENTS_NEW)
-					ptr = (uint8_t *)(&group_data_new.new_item.item[private_header.point_start_instance]);
+					PT_BIND_ELEM(group_data_new.new_item.item, private_header.point_start_instance);
 					break;
 				case WRITEREMOTEPOINT:
 					if(private_header.point_end_instance <= MAXREMOTEPOINTS)
-					ptr = (uint8_t *)(&remote_points_list[private_header.point_start_instance]);
+					PT_BIND_ELEM(remote_points_list, private_header.point_start_instance);
 					break;
 				case WRITE_SETTING:	
-					ptr = (uint8_t *)(&Setting_Info.all[0]);
+					PT_BIND_WHOLE(Setting_Info);
 					break;
 				case WRITEALARM_T3000:
 					if(private_header.point_end_instance <= MAX_ALARMS)
-					ptr = (uint8_t *)&alarms[private_header.point_start_instance];
+					PT_BIND_ELEM(alarms, private_header.point_start_instance);
 			    	break;
 				case WRITEUNIT_T3000:
 					if(private_header.point_end_instance <= MAX_DIG_UNIT)
-					ptr = (uint8_t *)&digi_units[private_header.point_start_instance];
+					PT_BIND_ELEM(digi_units, private_header.point_start_instance);
 			    	break;
 				case WRITETABLE_T3000:
-					//if(private_header.point_end_instance <= MAX_DIG_UNIT)
-					ptr = (uint8_t *)&custom_tab[private_header.point_start_instance];
+					PT_BIND_ELEM(custom_tab, private_header.point_start_instance);
 			    	break;
 				case WRITEUSER_T3000:
 					if(private_header.point_end_instance <= MAX_PASSW)
-					ptr = (uint8_t *)&passwords[private_header.point_start_instance];
+					PT_BIND_ELEM(passwords, private_header.point_start_instance);
 			    	break;
 				case WRITE_MISC:
-					ptr = (uint8_t *)(MISC_Info.all);	
+					PT_BIND_WHOLE(MISC_Info);
 					break;
 				case WRITE_SPECIAL_COMMAND:
-					ptr = (uint8_t *)(Write_Special.all);	
+					PT_BIND_WHOLE(Write_Special);
 					break;
 				case WRITEVARUNIT_T3000:
-					ptr = (uint8_t *)(var_unit);				
+					PT_BIND_WHOLE(var_unit);
 					break;
-				case WRITEEXT_IO_T3000:					
-					ptr = (uint8_t *)(extio_points);	
-				// update database
+				case WRITEEXT_IO_T3000:
+					PT_BIND_WHOLE(extio_points);
 					break;
 			
 				case CLEAR_MONITOR:
@@ -1559,20 +1628,28 @@ void handler_private_transfer(
 					break;
 
 				case WRITE_MSV_COMMAND:					
-					ptr = (uint8_t *)&msv_data[private_header.point_start_instance];
+					PT_BIND_ELEM(msv_data, private_header.point_start_instance);
 					break;	
 
 				case WRITE_EMAIL_ALARM:
-					ptr = (uint8_t *)&Email_Setting;	
+					PT_BIND_WHOLE(Email_Setting);
 				break;
 				case WRITE_PVAR:
 					if(private_header.point_end_instance < MAX_TEMCOVARS)
-						ptr = (uint8_t *)&pvars[private_header.point_start_instance];	
+						PT_BIND_ELEM(pvars, private_header.point_start_instance);
 				break;
 				default:
 					break;	
 					
 			} 
+
+			/* The copy length comes from the request: it must fit both the
+			   received octet string and what is left of the destination. */
+			if(ptr != NULL &&
+				(private_header.total_length < header_len ||
+				 private_header.total_length > Temp_CS.length ||
+				 (size_t)(private_header.total_length - header_len) > dst_avail))
+				ptr = NULL;
 				
 			// write
 			if(ptr != NULL)	
