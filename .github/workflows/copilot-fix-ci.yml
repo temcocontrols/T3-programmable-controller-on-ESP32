@@ -5,6 +5,9 @@
 # Copilot fix CI waits until lint, the unit tests, and the firmware build
 # finish. A shared dispatch starts one cloud agent if the review left comments
 # or one of the checks failed, then stays running until that agent commits.
+# Notify Maurice posts a pull request comment that mentions him when a check
+# fails, and again when the Copilot run finishes successfully. GitHub notifies
+# him from that mention. No mail server or extra variables are required.
 #
 # COPILOT_TOKEN must be a fine-grained personal access token for a user with
 # Copilot Business or Copilot Enterprise. Repository permissions: Agent tasks
@@ -12,6 +15,9 @@
 # secret COPILOT_TOKEN. The organization must allow Copilot code review and
 # the Copilot cloud agent. Usage is billed to that user. The Actions token
 # cannot start either one.
+#
+# The comment mentions @MauriceDuteau. GitHub delivers that through his normal
+# notification settings. Nothing else has to be configured on the repository.
 
 name: Copilot
 
@@ -385,8 +391,79 @@ jobs:
             exit 1
           fi
           if [ "${result}" = "passed" ]; then
+            echo "result=passed" >> "${GITHUB_OUTPUT}"
             echo "Lint, unit tests, and the firmware build passed."
             exit 0
           fi
           echo "result=failed" >> "${GITHUB_OUTPUT}"
           echo "failed=${failed}" >> "${GITHUB_OUTPUT}"
+
+  notify:
+    name: Notify Maurice
+    needs: [review, fix, dispatch]
+    if: always() && !cancelled() && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      contents: read
+    steps:
+      - name: Post the failure notice or the completion summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          REVIEW_RESULT: ${{ needs.review.result }}
+          REVIEW_STATE: ${{ needs.review.outputs.state }}
+          FIX_RESULT: ${{ needs.fix.result }}
+          CHECK_RESULT: ${{ needs.fix.outputs.result }}
+          FAILED_CHECKS: ${{ needs.fix.outputs.failed }}
+          DISPATCH_RESULT: ${{ needs.dispatch.result }}
+        run: |
+          set -eu
+          if [ "${REVIEW_RESULT}" = "cancelled" ] || [ "${FIX_RESULT}" = "cancelled" ]; then
+            echo "This run was replaced by a newer commit. No comment was posted."
+            exit 0
+          fi
+          current=$(gh api "repos/${REPO}/pulls/${PR}" --jq '.head.sha')
+          checks="${CHECK_RESULT:-unknown}"
+          failed="${FAILED_CHECKS:-none}"
+          post_notice() {
+            subject="$1"
+            body="$2"
+            gh api --method POST "repos/${REPO}/issues/${PR}/comments" -f body="${body}"
+            echo "Pull request comment posted: ${subject}"
+          }
+          if [ "${checks}" = "failed" ] || [ "${REVIEW_RESULT}" = "failure" ] || [ "${FIX_RESULT}" = "failure" ] || [ "${DISPATCH_RESULT}" = "failure" ]; then
+            post_notice "TSTAT11 CI failed on pull request #${PR}" "Pull request: ${PR_URL}
+          Branch: ${BRANCH}
+          Commit: ${SHA}
+
+          @MauriceDuteau GitHub will notify you about this failure.
+
+          Lint, unit tests, and firmware build: ${checks}
+          Failed checks: ${failed}
+          Copilot review job: ${REVIEW_RESULT}
+          Copilot fix CI job: ${FIX_RESULT}
+          Copilot dispatch job: ${DISPATCH_RESULT}"
+          fi
+          if [ "${REVIEW_RESULT}" = "success" ] && { [ "${DISPATCH_RESULT}" = "success" ] || { [ "${DISPATCH_RESULT}" = "skipped" ] && [ "${checks}" = "passed" ] && [ "${FIX_RESULT}" = "success" ]; }; }; then
+            if [ "${current}" = "${SHA}" ]; then
+              commit_line="Copilot did not need to push a new commit."
+            else
+              commit_line="Copilot pushed a new commit: ${current}"
+            fi
+            post_notice "TSTAT11 Copilot automation finished on pull request #${PR}" "Pull request: ${PR_URL}
+          Branch: ${BRANCH}
+          Starting commit: ${SHA}
+          ${commit_line}
+
+          @MauriceDuteau GitHub will notify you about this summary.
+
+          Lint, unit tests, and firmware build: ${checks}
+          Failed checks seen before the fix: ${failed}
+          Copilot review: ${REVIEW_STATE:-${REVIEW_RESULT}}
+          Copilot dispatch: ${DISPATCH_RESULT}"
+          fi
