@@ -1355,10 +1355,19 @@ void handler_private_transfer(
 		}
 		else  // TEMCO modbus private
 		{	
-			if((apdu[7] + apdu[8] * 256) > (MAX_APDU - 6)) 
-				return;			
-			
-			memcpy(&Temp_CS.value[0],&apdu[7],apdu[7] + apdu[8] * 256);				
+			unsigned private_len;
+
+			// apdu_len is the number of bytes received; the body starts at byte 7
+			if(apdu_len < 9)
+				return;
+			private_len = apdu[7] + apdu[8] * 256;
+			if(private_len < USER_DATA_HEADER_LEN
+				|| private_len > apdu_len - 7
+				|| private_len > MAX_OCTET_STRING_BYTES)
+				return;
+
+			memcpy(&Temp_CS.value[0],&apdu[7],private_len);
+			Temp_CS.length = private_len;
 			
 		}
 
