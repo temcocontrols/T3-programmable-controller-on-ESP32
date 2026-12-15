@@ -34,8 +34,11 @@ S16_T putmessage(S8_T *mes, S16_T prg, S16_T panel, S16_T type, S8_T alarmatall,
 		ptr->type         = type;
 		//	ptr->panel_type   = panel_net_info.panel_type;
 
-		ptr->alarm_count = strlen(mes);
-		strcpy(ptr->alarm_message,mes);
+		for(k = 0; k < ALARM_MESSAGE_SIZE && mes[k]; k++)
+			;
+		ptr->alarm_count = k;
+		memcpy(ptr->alarm_message,mes,k);
+		ptr->alarm_message[k] = 0;
 		if(alarmatall)
 		{
 			ptr->where1  = 255;
@@ -399,19 +402,26 @@ void generate_program_alarm(U8_T type,U8_T prg)
 
 S16_T generatealarm(S8_T *mes, S16_T prg, S16_T panel, S16_T type, S8_T alarmatall,S8_T indalarmpanel,S8_T *alarmpanel,S8_T printalarm)
 {
-	S16_T j;
+	S16_T j, n;
+	S8_T text[ALARM_MESSAGE_SIZE + 1];
 	j = -1;
+
+	for(n = 0; n < ALARM_MESSAGE_SIZE && mes[n]; n++)
+		;
+	memcpy(text,mes,n);
+	text[n] = 0;
  
-	if(checkforalarm(mes,prg,panel,0,&j) > 0) 
+	if(checkforalarm(text,prg,panel,0,&j) > 0) 
 	{
 		return -1;
 	}
 
 	if(j >= 0)
 	{
-		putmessage(mes,prg,panel,type,alarmatall,indalarmpanel,alarmpanel,j);    /* alarm */
+		putmessage(text,prg,panel,type,alarmatall,indalarmpanel,alarmpanel,j);    /* alarm */
 		flag_sendemail = 1;
-		memcpy(send_message,mes,200);
+		memset(send_message,0,sizeof(send_message));
+		memcpy(send_message,text,n + 1);
 		new_alarm_flag |= 0x01;
 	}
 
