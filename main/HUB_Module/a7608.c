@@ -2051,7 +2051,7 @@ static a7608_cpin_result_t a7608_query_cpin(bool *sim_ready)
         a7608_cpin_failure_raw_logged = true;
     }
 
-    ESP_LOGI("A7608",
+    ESP_LOGD("A7608",
              "A7608 SIM check: type=%s cme=%d ready=%d ret=%s",
              a7608_cpin_type_name(result.type),
              result.cme_code,
@@ -2197,7 +2197,7 @@ esp_err_t a7608_refresh_status_ex(bool include_operator)
                  esp_err_to_name(cgpaddr_ret));
     }
 
-    ESP_LOGI("A7608",
+    ESP_LOGD("A7608",
              "A7608 status refresh: ret=%s valid=%d age_ms=%lu at=%d sim=%d csq=%d rssi_valid=%d rssi_dbm=%d creg=%d cereg=%d registered=%d attached=%d cfun=%d operator=%s apn=%s",
              esp_err_to_name(first_error),
              a7608_status.status_valid,

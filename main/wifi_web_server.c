@@ -16,56 +16,16 @@
 #include "define.h"
 #include "wifi_web_server.h"
 #include "dynamic_display_api.h"
+#include "web_api.h"
 
 static const char *TAG = "WIFI_WEB";
 static httpd_handle_t server = NULL;
 static bool mdns_initialized = false;
+static bool server_starting = false;
 
-// Small, minimal HTML webpage for Wi-Fi credentials configuration
-static const char INDEX_HTML[] =
-"<!DOCTYPE html><html><head><meta charset='UTF-8'>"
-"<meta name='viewport' content='width=device-width,initial-scale=1.0'>"
-"<title>T3 Wi-Fi Setup</title>"
-"<style>"
-"body{font-family:sans-serif;background:#121212;color:#fff;margin:0;padding:20px;display:flex;justify-content:center}"
-".box{background:#1e1e1e;padding:20px;border-radius:10px;width:100%;max-width:320px;box-shadow:0 4px 10px rgba(0,0,0,0.5)}"
-"h3{margin-top:0;color:#38bdf8;text-align:center}"
-"label{font-size:12px;color:#aaa;display:block;margin-top:10px}"
-"input,select{width:100%;padding:10px;margin-top:4px;background:#2a2a2a;border:1px solid #444;color:#fff;border-radius:5px;box-sizing:border-box}"
-"button{width:100%;padding:10px;margin-top:15px;background:#38bdf8;border:none;color:#000;font-weight:bold;border-radius:5px;cursor:pointer}"
-"button.scan{background:#444;color:#fff;margin-top:5px}"
-"#status{margin-top:10px;font-size:13px;text-align:center;color:#4ade80}"
-"</style></head><body>"
-"<div class='box'>"
-"<h3>T3 Wi-Fi Setup</h3>"
-"<button class='scan' onclick='scan()'>Scan Wi-Fi</button>"
-"<label>Available Networks</label>"
-"<select id='net' onchange='document.getElementById(\"ssid\").value=this.value'><option value=''>-- Select Network --</option></select>"
-"<form id='f' onsubmit='save(event)'>"
-"<label>SSID</label><input type='text' id='ssid' name='ssid' required>"
-"<label>Password</label><input type='password' id='pass' name='password'>"
-"<button type='submit'>Save & Connect</button>"
-"</form>"
-"<div id='status'></div>"
-"</div>"
-"<script>"
-"function scan(){"
-"document.getElementById('status').innerText='Scanning...';"
-"fetch('/scan').then(r=>r.json()).then(d=>{"
-"let s=document.getElementById('net');s.innerHTML='<option value=\"\">-- Select Network --</option>';"
-"if(d.networks){d.networks.forEach(n=>{let o=document.createElement('option');o.value=n;o.innerText=n;s.appendChild(o);});}"
-"document.getElementById('status').innerText='Scan complete';"
-"}).catch(()=>document.getElementById('status').innerText='Scan failed');"
-"}"
-"function save(e){"
-"e.preventDefault();"
-"document.getElementById('status').innerText='Saving...';"
-"let body='ssid='+encodeURIComponent(document.getElementById('ssid').value)+'&password='+encodeURIComponent(document.getElementById('pass').value);"
-"fetch('/save',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})"
-".then(r=>r.text()).then(t=>document.getElementById('status').innerText='Saved! Device rebooting...')"
-".catch(()=>document.getElementById('status').innerText='Done');"
-"}"
-"</script></body></html>";
+/* Embedded five-page SPA (main/web_ui/index.html) */
+extern const uint8_t index_html_start[] asm("_binary_index_html_start");
+extern const uint8_t index_html_end[]   asm("_binary_index_html_end");
 
 // Initialize mDNS service (accessible via http://tstat.local)
 void init_mdns_service(void)
@@ -151,7 +111,8 @@ void wifi_web_save_credentials(const char *ssid, const char *password)
 static esp_err_t root_get_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html");
-    return httpd_resp_send(req, INDEX_HTML, HTTPD_RESP_USE_STRLEN);
+    const size_t html_len = (size_t)(index_html_end - index_html_start);
+    return httpd_resp_send(req, (const char *)index_html_start, html_len);
 }
 
 // GET /scan
@@ -263,64 +224,118 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
-// Start HTTP Web Server
+static void log_web_ui_urls(void)
+{
+    ESP_LOGE(TAG, "Web UI ready: http://%u.%u.%u.%u/  (or http://tstat.local/)",
+             SSID_Info.ip_addr[0], SSID_Info.ip_addr[1],
+             SSID_Info.ip_addr[2], SSID_Info.ip_addr[3]);
+    ESP_LOGE(TAG, "SoftAP fallback (only if T3_Admin is up): http://192.168.4.1/");
+}
+
+// Start HTTP Web Server (five-page UI + shared dynamic display API)
 esp_err_t wifi_web_server_start(void)
 {
-    if (server) return ESP_OK;
+    if (server) {
+        log_web_ui_urls();
+        return ESP_OK;
+    }
+    if (server_starting) {
+        return ESP_OK;
+    }
+    server_starting = true;
 
-    if (Modbus.mini_type == MINI_TSTAT11)
-        dynamic_display_api_stop();
+    /* Ensure port 80 is free (standalone dynamic_display may own it). */
+    dynamic_display_api_stop();
+    vTaskDelay(pdMS_TO_TICKS(200));
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 8;
+    /* Web UI (10) + dynamic display (~18) handlers */
+    config.max_uri_handlers = 32;
     config.max_open_sockets = 4;
     config.lru_purge_enable = true;
     config.backlog_conn = 2;
+    config.stack_size = 8192; /* WireGuard config JSON + cJSON needs more stack */
+    config.uri_match_fn = httpd_uri_match_wildcard;
 
     ESP_LOGE(TAG, "Starting HTTP Web Server on port %d", config.server_port);
-    if (httpd_start(&server, &config) == ESP_OK) {
-        httpd_uri_t root_uri = {
-            .uri       = "/",
-            .method    = HTTP_GET,
-            .handler   = root_get_handler,
-            .user_ctx  = NULL
-        };
-        httpd_register_uri_handler(server, &root_uri);
 
-        httpd_uri_t scan_uri = {
-            .uri       = "/scan",
-            .method    = HTTP_GET,
-            .handler   = scan_get_handler,
-            .user_ctx  = NULL
-        };
-        httpd_register_uri_handler(server, &scan_uri);
-
-        httpd_uri_t save_uri = {
-            .uri       = "/save",
-            .method    = HTTP_POST,
-            .handler   = save_post_handler,
-            .user_ctx  = NULL
-        };
-        httpd_register_uri_handler(server, &save_uri);
-
-        return ESP_OK;
+    esp_err_t err = ESP_FAIL;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        err = httpd_start(&server, &config);
+        if (err == ESP_OK) {
+            break;
+        }
+        ESP_LOGW(TAG, "httpd_start attempt %d failed: %s", attempt + 1, esp_err_to_name(err));
+        dynamic_display_api_stop();
+        vTaskDelay(pdMS_TO_TICKS(300));
     }
 
-    ESP_LOGE(TAG, "Failed to start HTTP Web Server!");
-    return ESP_FAIL;
+    if (err != ESP_OK || !server) {
+        ESP_LOGE(TAG, "Failed to start HTTP Web Server!");
+        server = NULL;
+        server_starting = false;
+        return ESP_FAIL;
+    }
+
+    httpd_uri_t root_uri = {
+        .uri       = "/",
+        .method    = HTTP_GET,
+        .handler   = root_get_handler,
+        .user_ctx  = NULL
+    };
+    httpd_register_uri_handler(server, &root_uri);
+
+    httpd_uri_t scan_uri = {
+        .uri       = "/scan",
+        .method    = HTTP_GET,
+        .handler   = scan_get_handler,
+        .user_ctx  = NULL
+    };
+    httpd_register_uri_handler(server, &scan_uri);
+
+    httpd_uri_t save_uri = {
+        .uri       = "/save",
+        .method    = HTTP_POST,
+        .handler   = save_post_handler,
+        .user_ctx  = NULL
+    };
+    httpd_register_uri_handler(server, &save_uri);
+
+    web_api_register_handlers(server);
+
+    if (Modbus.mini_type == MINI_TSTAT11) {
+        if (dynamic_display_api_register_handlers(server) != ESP_OK) {
+            ESP_LOGW(TAG, "Dynamic display API attach failed (Web UI still available)");
+        }
+    }
+
+    server_starting = false;
+    log_web_ui_urls();
+    return ESP_OK;
 }
 
 // Stop HTTP Web Server
 void wifi_web_server_stop(void)
 {
     if (server) {
+        dynamic_display_api_stop(); /* detach shared handlers only */
         httpd_stop(server);
         server = NULL;
+        server_starting = false;
         ESP_LOGE(TAG, "HTTP Web Server stopped.");
     }
-    if (Modbus.mini_type == MINI_TSTAT11)
-    {
-        vTaskDelay(pdMS_TO_TICKS(100)); // Small delay to ensure server stops before starting dynamic display API
-        dynamic_display_api_start();
-    }
+}
+
+static void wifi_web_server_start_task(void *arg)
+{
+    (void)arg;
+    /* Let STA netif settle after GOT_IP before binding. */
+    vTaskDelay(pdMS_TO_TICKS(500));
+    wifi_web_server_start();
+    vTaskDelete(NULL);
+}
+
+void wifi_web_server_start_deferred(void)
+{
+    xTaskCreate(wifi_web_server_start_task, "web_ui_start", 4096, NULL, 5, NULL);
 }

@@ -78,8 +78,9 @@ idf_component_register(		SRCS
 							"usb_cdc.c"
 							"WireGuard_App/WireGuard_App.c"
 							"wifi_web_server.c"
+							"web_ui/web_api.c"
 
-						#	EMBED_TXTFILES server_root_cert.pem esp_logo.png
+						EMBED_TXTFILES "web_ui/index.html"
 #							EMBED_TXTFILES ${project_dir}/server_certs/smtp2go.crt
 			INCLUDE_DIRS "."
 							"HUB_Module"
@@ -87,6 +88,7 @@ idf_component_register(		SRCS
 							"TemcoScreen"
 							"Mqtt_Handler"
 							"WireGuard_App"
+							"web_ui"
 			REQUIRES app_update
 						driver
 						esp_adc

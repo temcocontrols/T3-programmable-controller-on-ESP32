@@ -237,7 +237,7 @@ int PCF_GetDateTime(PCF_DateTime *dateTime) {
 	Rtc.Clk.day = dateTime->day;
 	Rtc.Clk.week = dateTime->weekday;
 	Rtc.Clk.mon = dateTime->month;
-	Rtc.Clk.year = dateTime->year;
+	Rtc.Clk.year = (dateTime->year >= 2000) ? (dateTime->year - 2000) : 0;
 
 	return 0;
 }

@@ -645,9 +645,30 @@ void wireguard_gateway_task(void *pvParameters)
 
         if (!want_on) {
             if (s_wait_cfg_log == 0) {
+                bool has_priv = wireguard_buffer_has_text(
+                    wireguard_point.reg.wireguard_private_key,
+                    sizeof(wireguard_point.reg.wireguard_private_key));
+                bool has_pub = wireguard_buffer_has_text(
+                    wireguard_point.reg.wireguard_peer_public_key,
+                    sizeof(wireguard_point.reg.wireguard_peer_public_key));
+                bool has_local =
+                    (wireguard_point.reg.wireguard_local_ip[0] |
+                     wireguard_point.reg.wireguard_local_ip[1] |
+                     wireguard_point.reg.wireguard_local_ip[2] |
+                     wireguard_point.reg.wireguard_local_ip[3]) != 0;
+                bool has_peer =
+                    (wireguard_point.reg.wireguard_peer_ip[0] |
+                     wireguard_point.reg.wireguard_peer_ip[1] |
+                     wireguard_point.reg.wireguard_peer_ip[2] |
+                     wireguard_point.reg.wireguard_peer_ip[3]) != 0;
                 ESP_LOGW(TAG,
-                         "WireGuard not started: config incomplete (enable=%u)",
-                         (unsigned)wireguard_point.reg.wireguard_enable);
+                         "WireGuard config incomplete (enable=%u): priv=%d pub=%d local_ip=%d peer_ip=%d port=%u",
+                         (unsigned)wireguard_point.reg.wireguard_enable,
+                         has_priv ? 1 : 0,
+                         has_pub ? 1 : 0,
+                         has_local ? 1 : 0,
+                         has_peer ? 1 : 0,
+                         (unsigned)wireguard_point.reg.wireguard_port);
                 s_wait_cfg_log = 10;
             } else {
                 s_wait_cfg_log--;

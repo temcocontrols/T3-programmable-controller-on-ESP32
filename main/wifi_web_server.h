@@ -17,6 +17,9 @@ esp_err_t wifi_start_softap(void);
 // Start HTTP Web Server on port 80
 esp_err_t wifi_web_server_start(void);
 
+// Start HTTP Web Server from a short-lived task (safe after GOT_IP)
+void wifi_web_server_start_deferred(void);
+
 // Stop HTTP Web Server
 void wifi_web_server_stop(void);
 
