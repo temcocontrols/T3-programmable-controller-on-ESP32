@@ -181,8 +181,18 @@ static const char *txn_error_name(screen_txn_error_t e)
     case SCREEN_TXN_E_TOO_LARGE:  return "file_too_large";
     case SCREEN_TXN_E_NO_SPACE:   return "no_space";
     case SCREEN_TXN_E_IO:         return "storage_io";
+    case SCREEN_TXN_E_CORRUPT:    return "image-corrupt";
     default:                      return "unknown";
     }
+}
+
+/* Measured on the panel: SPIFFS stores "<area>/<name>.json" and rejects
+ * anything past 56 bytes with a generic write error. */
+static bool stored_name_ok(const char *area, const char *name)
+{
+    if (!area || !name || !name[0]) return false;
+    size_t n = strlen(area) + 1 + strlen(name) + 5; /* '/' + ".json" */
+    return n <= 56;
 }
 
 /* ---------- GET /storage/capacity ---------- */
@@ -381,6 +391,16 @@ static esp_err_t begin_handler(httpd_req_t *req)
                           "{\"error\":\"schema_unsupported\",\"supported\":[1]}");
     }
 
+    const cJSON *bytes = cJSON_GetObjectItem(root, "bytes");
+    if (cJSON_IsNumber(bytes) && bytes->valuedouble > 0) {
+        screen_txn_capacity_t cap;
+        if (screen_txn_capacity(&cap) == ESP_OK &&
+            bytes->valuedouble > (double)cap.slot_free) {
+            cJSON_Delete(root);
+            return send_jsonf(req, "507 Insufficient Storage", "{\"error\":\"no_space\"}");
+        }
+    }
+
     char deploy_id[17];
     uint32_t r = esp_random();
     snprintf(deploy_id, sizeof(deploy_id), "%08x%08x", (unsigned)r, (unsigned)(r ^ 0x9e3779b9u));
@@ -446,7 +466,7 @@ static esp_err_t file_handler(httpd_req_t *req)
         return send_jsonf(req, "400 Bad Request", "{\"error\":\"bad_area\"}");
     }
     size_t name_len = strlen(name);
-    if (name_len == 0 || name_len > 60) {
+    if (name_len == 0 || name_len > 60 || !stored_name_ok(area, name)) {
         return send_jsonf(req, "400 Bad Request", "{\"error\":\"bad_name\"}");
     }
     for (size_t i = 0; i < name_len; i++) {
@@ -455,6 +475,11 @@ static esp_err_t file_handler(httpd_req_t *req)
               c == '_' || c == '-')) {
             return send_jsonf(req, "400 Bad Request", "{\"error\":\"bad_name\"}");
         }
+    }
+
+    if (req->content_len > (256 * 1024)) {
+        return send_jsonf(req, "413 Payload Too Large",
+                          "{\"error\":\"file_too_large\",\"path\":\"%s/%s\"}", area, name);
     }
 
     size_t len = 0;
@@ -475,6 +500,7 @@ static esp_err_t file_handler(httpd_req_t *req)
         if (ecode == SCREEN_TXN_E_TOO_LARGE) status = "413 Payload Too Large";
         if (ecode == SCREEN_TXN_E_NO_SPACE) status = "507 Insufficient Storage";
         if (ecode == SCREEN_TXN_E_NO_TXN) status = "409 Conflict";
+        if (ecode == SCREEN_TXN_E_CORRUPT) status = "400 Bad Request";
         return send_jsonf(req, status,
                           "{\"error\":\"%s\",\"path\":\"%s/%s\"}", name_err, area, name);
     }
@@ -495,7 +521,14 @@ static esp_err_t commit_abort_handler(httpd_req_t *req)
     }
 
     if (strcmp(action, "abort") == 0) {
-        screen_txn_abort(deploy_id);
+        esp_err_t err = screen_txn_abort(deploy_id);
+        if (err == ESP_ERR_INVALID_STATE) {
+            char open_id[40] = {0};
+            if (screen_txn_open_id(open_id, sizeof(open_id)) != ESP_OK) open_id[0] = '\0';
+            return send_jsonf(req, "404 Not Found",
+                              "{\"error\":\"unknown_deploy_id\",\"open_deploy_id\":\"%s\"}",
+                              open_id);
+        }
         return send_jsonf(req, "200 OK", "{\"ok\":true,\"revision\":%d}", screen_txn_revision());
     }
     if (strcmp(action, "commit") != 0) {
@@ -535,12 +568,16 @@ static esp_err_t deploy_status_handler(httpd_req_t *req)
 {
     char deploy_id[24];
     const char *action = uri_tail(req, deploy_id, sizeof(deploy_id));
-    if (!action) {
+    if (!action || action[0] != '\0') {
         return send_jsonf(req, "404 Not Found", "{\"error\":\"unknown_deploy_id\"}");
     }
-    return send_jsonf(req, "200 OK",
-        "{\"deploy_id\":\"%s\",\"active_slot\":\"%c\",\"revision\":%d}",
-        deploy_id, screen_txn_active_slot()[0], screen_txn_revision());
+    char *body = NULL;
+    if (screen_txn_status_json(deploy_id, &body) != ESP_OK || !body) {
+        return send_jsonf(req, "404 Not Found", "{\"error\":\"unknown_deploy_id\"}");
+    }
+    esp_err_t ret = send_json(req, "200 OK", body);
+    free(body);
+    return ret;
 }
 
 /* ---------- POST /reboot ---------- */

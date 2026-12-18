@@ -272,6 +272,11 @@ static void ui_event_slot(lv_event_t *e)
     }
     if (info.kind == IR_SLOT_EMPTY) {
         (void)ir_blaster_begin_learn(slot, 0);
+        ui_IrSlotDetail_set_slot(slot);
+        if (ui_json_render_active()) {
+            /* the row's screen_change opens the detail page */
+            return;
+        }
         ui_IrBlaster_refresh();
         return;
     }
@@ -281,10 +286,9 @@ static void ui_event_slot(lv_event_t *e)
     }
     ui_IrSlotDetail_set_slot(slot);
     if (ui_json_render_active()) {
-        ui_json_render_goto("ir_slot_detail_screen");
-    } else {
-        _ui_screen_change(&ui_IrSlotDetail, LV_SCR_LOAD_ANIM_MOVE_LEFT, 400, 50, &ui_IrSlotDetail_screen_init);
+        return;
     }
+    _ui_screen_change(&ui_IrSlotDetail, LV_SCR_LOAD_ANIM_MOVE_LEFT, 400, 50, &ui_IrSlotDetail_screen_init);
 }
 
 void ui_ir_json_slot_clicked(lv_event_t *e)

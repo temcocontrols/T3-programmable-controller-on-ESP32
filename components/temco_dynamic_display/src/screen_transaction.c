@@ -18,10 +18,13 @@
 #include <dirent.h>
 #include <sys/stat.h>
 
+#include <ctype.h>
+
 #include "esp_log.h"
 #include "esp_spiffs.h"
 #include "esp_rom_crc.h"
 #include "mbedtls/sha256.h"
+#include "mbedtls/base64.h"
 #include "cJSON.h"
 #include "screen_transaction.h"
 
@@ -65,6 +68,8 @@ static char other_slot(char slot)
 {
     return (slot == 'A') ? 'B' : 'A';
 }
+
+static void discard_stale_deploy(void);
 
 static esp_err_t ensure_dir(const char *path)
 {
@@ -340,6 +345,38 @@ static esp_err_t read_marker(marker_info_t *out)
     return err;
 }
 
+static void discard_stale_deploy(void)
+{
+    marker_info_t stale;
+    if (read_marker(&stale) != ESP_OK) return;
+    /* Commit writes the new slot first and deletes the marker second. A cut
+     * in that gap must keep the slot that commit.json already activated. */
+    if (stale.slot == s_active) {
+        ESP_LOGW(TAG, "commit landed for %s; dropping leftover marker", stale.id);
+        unlink(MARKER_FILE);
+        return;
+    }
+    ESP_LOGW(TAG, "dropping uncommitted deploy %s after boot", stale.id);
+    wipe_slot(stale.slot);
+    unlink(MARKER_FILE);
+}
+
+static bool base64_payload_ok(const char *s)
+{
+    if (!s || !s[0]) return false;
+    size_t n = strlen(s);
+    if ((n % 4) != 0) return false;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (isalnum(c) || c == '+' || c == '/') continue;
+        if (c == '=' && i >= n - 2) continue;
+        return false;
+    }
+    size_t olen = 0;
+    int rc = mbedtls_base64_decode(NULL, 0, &olen, (const unsigned char *)s, n);
+    return rc == 0 || rc == MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL;
+}
+
 /* ---------- index ---------- */
 
 static esp_err_t write_index(char slot, cJSON *entries)
@@ -582,6 +619,7 @@ esp_err_t screen_txn_init(void)
     ensure_slot_dirs(s_active);
     ensure_slot_dirs(other_slot(s_active));
     s_ready = true;
+    discard_stale_deploy();
     return ESP_OK;
 }
 
@@ -671,12 +709,24 @@ esp_err_t screen_txn_stage(const char *deploy_id, const char *area, const char *
         if (err_code) *err_code = SCREEN_TXN_E_BAD_JSON;
         return ESP_ERR_INVALID_ARG;
     }
+    if (strcmp(area, "images") == 0) {
+        const cJSON *b64 = cJSON_GetObjectItem(parsed, "data_base64");
+        if (!cJSON_IsString(b64)) b64 = cJSON_GetObjectItem(parsed, "png_base64");
+        if (cJSON_IsString(b64) && !base64_payload_ok(b64->valuestring)) {
+            cJSON_Delete(parsed);
+            if (err_code) *err_code = SCREEN_TXN_E_CORRUPT;
+            return ESP_ERR_INVALID_ARG;
+        }
+    }
     cJSON_Delete(parsed);
 
     size_t total = 0, used = 0;
     if (esp_spiffs_info(SCREEN_TXN_PARTITION, &total, &used) == ESP_OK) {
         size_t free_bytes = (total > used) ? (total - used) : 0;
-        if (free_bytes < len + 2048 || free_bytes - len < RESERVED_BYTES) {
+        /* write_file_atomic keeps a .tmp copy, so a stage needs about 2x the body */
+        size_t need = (len * 2) + 4096;
+        if (need < len) need = (size_t)-1;
+        if (free_bytes < need || free_bytes - need < RESERVED_BYTES) {
             if (err_code) *err_code = SCREEN_TXN_E_NO_SPACE;
             return ESP_ERR_NO_MEM;
         }
@@ -812,6 +862,16 @@ esp_err_t screen_txn_commit(const char *deploy_id, int *revision_out,
     return ESP_OK;
 }
 
+esp_err_t screen_txn_open_id(char *out, size_t out_len)
+{
+    if (!out || out_len == 0) return ESP_ERR_INVALID_ARG;
+    out[0] = '\0';
+    marker_info_t marker;
+    if (read_marker(&marker) != ESP_OK) return ESP_ERR_NOT_FOUND;
+    snprintf(out, out_len, "%s", marker.id);
+    return ESP_OK;
+}
+
 esp_err_t screen_txn_abort(const char *deploy_id)
 {
     if (!s_ready) return ESP_ERR_INVALID_STATE;
@@ -820,16 +880,63 @@ esp_err_t screen_txn_abort(const char *deploy_id)
     if (read_marker(&marker) != ESP_OK) {
         return ESP_ERR_NOT_FOUND;
     }
-    /* A stale abort (second client, retried request) must not wipe the staging
-     * area of a newer deploy. */
+    /* A different id must not be reported as success: the open deploy stays,
+     * and the caller has to abort that id or the next begin stays blocked. */
     if (deploy_id && deploy_id[0] && strcmp(marker.id, deploy_id) != 0) {
-        return ESP_ERR_NOT_FOUND;
+        return ESP_ERR_INVALID_STATE;
     }
 
     wipe_slot(marker.slot);
     unlink(MARKER_FILE);
     ESP_LOGW(TAG, "deploy %s aborted, slot %c discarded", marker.id, marker.slot);
     return ESP_OK;
+}
+
+esp_err_t screen_txn_status_json(const char *deploy_id, char **out)
+{
+    if (out) *out = NULL;
+    if (!deploy_id || !deploy_id[0] || !out) return ESP_ERR_INVALID_ARG;
+
+    marker_info_t marker;
+    if (read_marker(&marker) != ESP_OK || strcmp(marker.id, deploy_id) != 0) {
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return ESP_ERR_NO_MEM;
+    cJSON_AddStringToObject(root, "deploy_id", marker.id);
+    char slot[2] = { marker.slot, 0 };
+    cJSON_AddStringToObject(root, "slot", slot);
+    char live[2] = { s_active, 0 };
+    cJSON_AddStringToObject(root, "active_slot", live);
+    cJSON_AddNumberToObject(root, "revision", marker.revision > 0 ? marker.revision : s_revision);
+
+    cJSON *files = cJSON_CreateArray();
+    char idx_path[96];
+    slot_index(marker.slot, idx_path, sizeof(idx_path));
+    char *itext = read_whole_file(idx_path, NULL);
+    cJSON *entries = itext ? cJSON_Parse(itext) : NULL;
+    free(itext);
+    if (cJSON_IsArray(entries)) {
+        const cJSON *it = NULL;
+        cJSON_ArrayForEach(it, entries) {
+            const cJSON *a = cJSON_GetObjectItem(it, "area");
+            const cJSON *n = cJSON_GetObjectItem(it, "name");
+            const cJSON *b = cJSON_GetObjectItem(it, "bytes");
+            if (!cJSON_IsString(a) || !cJSON_IsString(n)) continue;
+            cJSON *row = cJSON_CreateObject();
+            cJSON_AddStringToObject(row, "area", a->valuestring);
+            cJSON_AddStringToObject(row, "name", n->valuestring);
+            if (cJSON_IsNumber(b)) cJSON_AddNumberToObject(row, "bytes", b->valuedouble);
+            cJSON_AddItemToArray(files, row);
+        }
+    }
+    if (entries) cJSON_Delete(entries);
+    cJSON_AddItemToObject(root, "files", files);
+
+    *out = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    return *out ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
 esp_err_t screen_txn_reset_to_seed(void)

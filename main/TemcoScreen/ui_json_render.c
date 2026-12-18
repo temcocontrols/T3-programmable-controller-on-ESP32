@@ -353,9 +353,9 @@ static void show_compiled_ui(void);
 /* true when the deployed JSON should drive the display right now */
 static bool json_mode_wanted(void)
 {
-    /* Firmware is JSON-only: SquareLine screen constructors are not linked.
-     * DefaultScreens at revision 0 are enough. */
-    return screen_txn_is_ready();
+    if (!screen_txn_is_ready()) return false;
+    /* compiled asks for the placeholder screen; auto and json draw the deploy */
+    return s_mode != UI_MODE_COMPILED;
 }
 static volatile bool s_reload;
 #define DIRTY_MAX 16
@@ -819,6 +819,37 @@ static void json_screen_no_bg(lv_obj_t *scr)
     lv_obj_set_style_border_opa(scr, LV_OPA_TRANSP, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_shadow_width(scr, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_outline_width(scr, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+}
+
+/* The root bg_image / bg_color cover the shared wallpaper. An empty bg_image
+ * with a colour paints that colour; a named bitmap paints that bitmap. */
+static void apply_screen_root(lv_obj_t *scr, const cJSON *root)
+{
+    if (!scr || !root) return;
+    const char *image = jstr(root, "bg_image");
+    if (!image) image = jstr(root, "bg_img_src");
+    const char *color = jstr(root, "bg_color");
+    const bool has_image = image && image[0];
+    const bool has_color = color && color[0];
+    if (!has_image && !has_color) return;
+    /* The asset named "background" is the shared wallpaper. Painting it again
+     * on the screen would make it slide with the page change. */
+    if (has_image && !strcmp(image, "background")) return;
+
+    if (has_color) {
+        lv_obj_set_style_bg_color(scr, parse_color(color), LV_PART_MAIN | LV_STATE_DEFAULT);
+    }
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
+    if (has_image) {
+        const lv_image_dsc_t *img = get_image(image);
+        if (img) {
+            lv_obj_set_style_bg_image_src(scr, img, LV_PART_MAIN | LV_STATE_DEFAULT);
+            lv_obj_set_style_bg_image_opa(scr, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
+        }
+    } else {
+        lv_obj_set_style_bg_image_src(scr, NULL, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_bg_image_opa(scr, LV_OPA_TRANSP, LV_PART_MAIN | LV_STATE_DEFAULT);
+    }
 }
 
 static void json_wallpaper_install(void)
@@ -1381,8 +1412,12 @@ static lv_obj_t *create_widget(lv_obj_t *parent, const char *sub, const cJSON *w
 
     if (!strcmp(sub, "label")) {
         o = lv_label_create(parent);
-        const char *txt = jstr(w, "obj_text");
-        lv_label_set_text(o, (txt && txt[0]) ? txt : " ");
+        const char *tt = jstr(w, "text_type");
+        const char *txt = (tt && !strcmp(tt, "expression")) ? "" : jstr(w, "obj_text");
+        const char *ph = jstr(w, "placeholder");
+        if (txt && txt[0]) lv_label_set_text(o, txt);
+        else if (ph && ph[0]) lv_label_set_text(o, ph);
+        else lv_label_set_text(o, " ");
         const char *lm = jstr(w, "long_mode");
         if (lm) {
             if (!strcmp(lm, "WRAP")) lv_label_set_long_mode(o, LV_LABEL_LONG_WRAP);
@@ -1432,7 +1467,8 @@ static lv_obj_t *create_widget(lv_obj_t *parent, const char *sub, const cJSON *w
         }
     } else if (!strcmp(sub, "textarea")) {
         o = lv_textarea_create(parent);
-        const char *txt = jstr(w, "obj_text");
+        const char *tt = jstr(w, "text_type");
+        const char *txt = (tt && !strcmp(tt, "expression")) ? "" : jstr(w, "obj_text");
         const char *ph = jstr(w, "placeholder");
         if (txt && txt[0]) lv_textarea_set_text(o, txt);
         if (ph && ph[0]) lv_textarea_set_placeholder_text(o, ph);
@@ -1775,14 +1811,11 @@ static void bind_events(lv_obj_t *o, const cJSON *w, bool bridged)
             }
 
             if (!strcmp(act, "screen_change")) {
-                /* Compiled IR handlers already ui_json_render_goto() after
-                 * their own work (set slot / cancel learn / clear). Running
-                 * JSON nav as well would load the destination twice. */
+                /* Slot rows inside SlotList must keep their JSON screen_change.
+                 * The C handler only records the slot; it does not navigate
+                 * while the JSON renderer is active. */
                 const char *wn = w->string ? w->string : "";
                 const char *bn = widget_bind_name(w);
-                if (slot_index_from_name(wn) >= 0 || slot_index_from_name(bn) >= 0) {
-                    continue;
-                }
                 if (!strcmp(wn, "IrBack") || !strcmp(wn, "IrDetailBack") ||
                     !strcmp(wn, "ClearSlot") ||
                     (bn && (!strcmp(bn, "IrBack") || !strcmp(bn, "IrDetailBack") ||
@@ -2053,6 +2086,7 @@ static lv_obj_t *build_screen(const char *name)
         bridge_attach(scr, top->string);
     }
     json_screen_no_bg(scr);
+    apply_screen_root(scr, root);
     lv_obj_add_event_cb(scr, json_intro_cb, LV_EVENT_SCREEN_LOADED, NULL);
 
     /* Position everything whose place depends on a measured size.  Doing it here
@@ -2388,25 +2422,24 @@ static void mode_store(ui_mode_t mode)
 
 static int mode_set(int mode)
 {
-    (void)mode;
+    /* Hook values: 0 json, 1 compiled, 2 auto. */
     ui_mode_t m = UI_MODE_JSON;
+    if (mode == 1) m = UI_MODE_COMPILED;
+    else if (mode == 2) m = UI_MODE_AUTO;
     mode_store(m);
     s_mode_failed = false;
 
     taskENTER_CRITICAL(&s_lock);
-    bool already = (s_mode == UI_MODE_JSON && s_active && !s_reload);
+    bool already = (s_mode == m && !s_reload);
     s_mode = m;
     if (!already) {
         s_reload = true;
     }
     taskEXIT_CRITICAL(&s_lock);
 
-    if (already) {
-        ESP_LOGI(TAG, "UI mode already json — skip full rebuild");
-    } else {
-        ESP_LOGW(TAG, "UI mode -> json (compiled SquareLine UI is not in this firmware)");
-    }
-    return 0;
+    ESP_LOGI(TAG, "UI mode -> %s",
+             m == UI_MODE_AUTO ? "auto" : m == UI_MODE_JSON ? "json" : "compiled");
+    return (m == UI_MODE_COMPILED) ? 1 : 0;
 }
 
 /* JSON failed to build: keep a placeholder, never a SquareLine screen. */

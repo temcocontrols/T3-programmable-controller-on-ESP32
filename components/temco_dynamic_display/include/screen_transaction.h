@@ -14,6 +14,7 @@ typedef enum {
     SCREEN_TXN_E_TOO_LARGE,
     SCREEN_TXN_E_NO_SPACE,
     SCREEN_TXN_E_IO,
+    SCREEN_TXN_E_CORRUPT,
 } screen_txn_error_t;
 
 typedef struct {
@@ -67,5 +68,14 @@ esp_err_t screen_txn_stage(const char *deploy_id, const char *area, const char *
                            screen_txn_error_t *err_code);
 esp_err_t screen_txn_commit(const char *deploy_id, int *revision_out,
                             char *problems, size_t problems_len);
+/* ESP_OK clears the open deploy. ESP_ERR_NOT_FOUND means nothing is open.
+ * ESP_ERR_INVALID_STATE means a different deploy is open and was left alone. */
 esp_err_t screen_txn_abort(const char *deploy_id);
+
+/* Id of the deploy that is open now, or ESP_ERR_NOT_FOUND. */
+esp_err_t screen_txn_open_id(char *out, size_t out_len);
+
+/* JSON description of the open deploy, or ESP_ERR_NOT_FOUND. Caller frees *out. */
+esp_err_t screen_txn_status_json(const char *deploy_id, char **out);
+
 esp_err_t screen_txn_reset_to_seed(void);
