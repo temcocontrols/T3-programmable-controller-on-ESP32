@@ -1,0 +1,8 @@
+/build/
+build
+/build
+/main/T3Controller/.devcontainer
+/main/T3Controller/.vscode
+/managed_components
+managed_components/
+/.vs/
