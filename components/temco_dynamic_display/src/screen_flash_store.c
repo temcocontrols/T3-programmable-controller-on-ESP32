@@ -489,7 +489,7 @@ static esp_err_t migrate_legacy_area(const char *area, bool *migrated)
         if (!legacy_file_name(entry->d_name, name, sizeof(name))) continue;
 
         char source[128];
-        snprintf(source, sizeof(source), "%s/%s", source_dir, entry->d_name);
+        snprintf(source, sizeof(source), "%s/%s.json", source_dir, name);
         struct stat st;
         if (stat(source, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
             continue;
