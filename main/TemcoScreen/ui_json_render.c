@@ -400,18 +400,21 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static int jint(const cJSON *o, const char *k, int def)
 {
     const cJSON *v = o ? cJSON_GetObjectItem(o, k) : NULL;
-    return cJSON_IsNumber(v) ? v->valueint : def;
+    if (v == NULL || !cJSON_IsNumber(v)) return def;
+    return v->valueint;
 }
 
 static const char *jstr(const cJSON *o, const char *k)
 {
     const cJSON *v = o ? cJSON_GetObjectItem(o, k) : NULL;
-    return cJSON_IsString(v) ? v->valuestring : NULL;
+    if (v == NULL || !cJSON_IsString(v)) return NULL;
+    return v->valuestring;
 }
 
 static bool jbool(const cJSON *o, const char *k)
 {
     const cJSON *v = o ? cJSON_GetObjectItem(o, k) : NULL;
+    if (v == NULL) return false;
     if (cJSON_IsBool(v)) return cJSON_IsTrue(v);
     if (cJSON_IsNumber(v)) return v->valueint != 0;
     return false;
@@ -1496,6 +1499,7 @@ static lv_obj_t *create_widget(lv_obj_t *parent, const char *sub, const cJSON *w
             else if (!strcmp(km, "text_upper")) m = LV_KEYBOARD_MODE_TEXT_UPPER;
             lv_keyboard_set_mode(o, m);
         }
+        register_keyboard(o);
     } else if (!strcmp(sub, "checkbox")) {
         o = lv_checkbox_create(parent);
         const char *txt = jstr(w, "obj_text");
@@ -1555,9 +1559,6 @@ static lv_obj_t *create_widget(lv_obj_t *parent, const char *sub, const cJSON *w
         }
         const cJSON *rot = cJSON_GetObjectItem(w, "rotation");
         if (cJSON_IsNumber(rot)) lv_arc_set_rotation(o, (uint16_t)rot->valueint);
-    } else if (!strcmp(sub, "keyboard")) {
-        o = lv_keyboard_create(parent);
-        register_keyboard(o);
     } else if (!strcmp(sub, "calendar")) {
         o = lv_calendar_create(parent);
         int ty = jint(w, "today_year", 0);
@@ -1827,6 +1828,7 @@ static void bind_events(lv_obj_t *o, const cJSON *w, bool bridged)
 
                 nav_req_t *r = malloc(sizeof(*r));
                 if (!r) continue;
+                memset(r, 0, sizeof(*r));
                 snprintf(r->name, sizeof(r->name), "%s", target);
                 r->anim = parse_anim(jstr(a, "anim"));
                 int speed = jint(a, "speed", 0);
@@ -1949,7 +1951,7 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
             /* the exported JSON uses upper case (LV_DIR_*), the front end lower case */
             char dir[12];
             size_t di = 0;
-            for (; sd[di] && di < sizeof(dir) - 1; di++) {
+            for (; di < sizeof(dir) - 1 && sd[di]; di++) {
                 char c = sd[di];
                 dir[di] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
             }
