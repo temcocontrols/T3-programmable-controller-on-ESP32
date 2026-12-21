@@ -78,4 +78,5 @@ esp_err_t screen_txn_open_id(char *out, size_t out_len);
 /* JSON description of the open deploy, or ESP_ERR_NOT_FOUND. Caller frees *out. */
 esp_err_t screen_txn_status_json(const char *deploy_id, char **out);
 
+/* Called with the store locked after its partition has been formatted. */
 esp_err_t screen_txn_reset_to_seed(void);

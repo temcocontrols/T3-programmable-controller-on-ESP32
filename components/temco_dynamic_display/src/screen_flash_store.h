@@ -33,6 +33,10 @@ esp_err_t screen_store_seed_defaults(void);
  */
 bool screen_store_is_ready(void);
 
+/* Serialize transaction reads with mounting and formatting the store. */
+bool screen_store_lock(void);
+void screen_store_unlock(void);
+
 /**
  * @brief Read single screen JSON content.
  * 

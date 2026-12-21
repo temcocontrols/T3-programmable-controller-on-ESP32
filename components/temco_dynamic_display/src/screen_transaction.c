@@ -27,6 +27,7 @@
 #include "mbedtls/base64.h"
 #include "cJSON.h"
 #include "screen_transaction.h"
+#include "screen_flash_store.h"
 
 #define TAG "ScreenTxn"
 
@@ -599,12 +600,18 @@ esp_err_t screen_txn_read_active(const char *area, const char *name,
 {
     if (!out_buf) return ESP_ERR_INVALID_ARG;
     *out_buf = NULL;
-    if (!s_ready || !area || !name) return ESP_ERR_INVALID_STATE;
+    if (!area || !name) return ESP_ERR_INVALID_STATE;
+    if (!screen_store_lock()) return ESP_ERR_NO_MEM;
+    if (!s_ready || !screen_store_is_ready()) {
+        screen_store_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
 
     char path[128];
     slot_file(s_active, area, name, path, sizeof(path));
     size_t len = 0;
     char *buf = read_whole_file(path, &len);
+    screen_store_unlock();
     if (!buf) return ESP_ERR_NOT_FOUND;
     *out_buf = buf;
     if (out_len) *out_len = len;
@@ -621,12 +628,20 @@ esp_err_t screen_txn_list_active(const char *area, char names[][32],
 {
     if (!names || !out_count) return ESP_ERR_INVALID_ARG;
     *out_count = 0;
-    if (!s_ready || !area) return ESP_ERR_INVALID_STATE;
+    if (!area) return ESP_ERR_INVALID_STATE;
+    if (!screen_store_lock()) return ESP_ERR_NO_MEM;
+    if (!s_ready || !screen_store_is_ready()) {
+        screen_store_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
 
     char dir[96];
     slot_dir(s_active, area, dir, sizeof(dir));
     DIR *d = opendir(dir);
-    if (!d) return ESP_ERR_NOT_FOUND;
+    if (!d) {
+        screen_store_unlock();
+        return ESP_ERR_NOT_FOUND;
+    }
 
     size_t count = 0;
     struct dirent *e;
@@ -640,6 +655,7 @@ esp_err_t screen_txn_list_active(const char *area, char names[][32],
         count++;
     }
     closedir(d);
+    screen_store_unlock();
 
     *out_count = count;
     return ESP_OK;
@@ -1021,20 +1037,15 @@ esp_err_t screen_txn_status_json(const char *deploy_id, char **out)
 
 esp_err_t screen_txn_reset_to_seed(void)
 {
-    /* Flip the commit record to the empty slot first: if that write fails the
-     * panel keeps serving the previous set instead of nothing. */
-    char prev = s_active;
-    char target = other_slot(prev);
-    wipe_slot(target);
-    unlink(MARKER_FILE);
-
-    esp_err_t err = write_commit(target, 0, "start_up_screen");
+    /* The partition was formatted, so no previous record or slot survives. */
+    s_ready = false;
+    s_commit_valid = false;
+    esp_err_t err = write_commit('A', 0, "start_up_screen");
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "factory reset failed, still on slot %c", prev);
+        ESP_LOGE(TAG, "factory reset could not write the seed commit");
         return err;
     }
 
-    wipe_slot(prev);
     s_ready = true;
     ESP_LOGW(TAG, "reset to seed: active slot %c at revision 0", s_active);
     return ESP_OK;

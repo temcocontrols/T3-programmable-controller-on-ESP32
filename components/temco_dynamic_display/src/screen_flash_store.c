@@ -53,7 +53,7 @@ static bool s_is_mounted = false;
 static SemaphoreHandle_t s_store_mu;
 static portMUX_TYPE s_mu_init = portMUX_INITIALIZER_UNLOCKED;
 
-static void store_lock(void)
+static bool store_lock(void)
 {
     if (!s_store_mu) {
         SemaphoreHandle_t created = xSemaphoreCreateMutex();
@@ -68,12 +68,13 @@ static void store_lock(void)
         }
     }
     if (!s_store_mu) {
-        return;
+        return false;
     }
     if (xSemaphoreTake(s_store_mu, 0) != pdTRUE) {
         ESP_LOGW(TAG, "Waiting for other screen-store writer");
-        xSemaphoreTake(s_store_mu, portMAX_DELAY);
+        return xSemaphoreTake(s_store_mu, portMAX_DELAY) == pdTRUE;
     }
+    return true;
 }
 
 static void store_unlock(void)
@@ -81,6 +82,16 @@ static void store_unlock(void)
     if (s_store_mu) {
         xSemaphoreGive(s_store_mu);
     }
+}
+
+bool screen_store_lock(void)
+{
+    return store_lock();
+}
+
+void screen_store_unlock(void)
+{
+    store_unlock();
 }
 
 static const esp_vfs_spiffs_conf_t s_spiffs_conf = {
@@ -534,7 +545,7 @@ static size_t count_default_files_present(const default_resource_entry_t *entrie
 
 esp_err_t screen_store_mount(void)
 {
-    store_lock();
+    if (!store_lock()) return ESP_ERR_NO_MEM;
     if (s_is_mounted) {
         store_unlock();
         return ESP_OK;
@@ -845,7 +856,7 @@ esp_err_t screen_store_reset_to_defaults(void)
         return ESP_ERR_INVALID_STATE;
     }
 
-    store_lock();
+    if (!store_lock()) return ESP_ERR_NO_MEM;
     ESP_LOGW(TAG, "Formatting SPIFFS and restoring factory defaults");
     log_spiffs_usage("before reset");
 
@@ -877,6 +888,8 @@ esp_err_t screen_store_reset_to_defaults(void)
     err = screen_txn_reset_to_seed();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Could not recreate the commit record after format (%s)", esp_err_to_name(err));
+        store_unlock();
+        return err;
     }
 
     seed_default_screens_if_empty();
