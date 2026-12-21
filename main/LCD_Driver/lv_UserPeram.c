@@ -33,6 +33,7 @@
 #include "store.h"
 #include "i2c_task.h"
 
+#include "ui_json_render.h"
 
 #include "rtc.h"
 
@@ -252,12 +253,16 @@ void lv_Lcd_UpdateData(void)
         current_Screen = ui_json_render_compiled_screen(current_Screen);
 
         static lv_obj_t * prv_Screen = NULL;
+        static uint32_t previous_screen_generation = 0;
+        uint32_t screen_generation = ui_json_render_generation();
 
-        if(current_Screen != prv_Screen)
+        if(current_Screen != prv_Screen ||
+           screen_generation != previous_screen_generation)
         {
             isScreenChanged = true;
             ESP_LOGI(TAG, "Screen changed: %p -> %p", prv_Screen, current_Screen);
             prv_Screen = current_Screen;
+            previous_screen_generation = screen_generation;
         }
         else
         {

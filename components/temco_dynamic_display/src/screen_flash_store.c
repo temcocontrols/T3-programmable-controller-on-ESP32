@@ -455,6 +455,95 @@ static void ensure_directories_exist(void)
     }
 }
 
+static bool legacy_file_name(const char *filename, char *name, size_t name_len)
+{
+    size_t len = strlen(filename);
+    if (len <= 5 || len - 5 >= name_len || strcmp(filename + len - 5, ".json")) {
+        return false;
+    }
+
+    size_t stem_len = len - 5;
+    for (size_t i = 0; i < stem_len; i++) {
+        char c = filename[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+            return false;
+        }
+    }
+    memcpy(name, filename, stem_len);
+    name[stem_len] = '\0';
+    return true;
+}
+
+static esp_err_t migrate_legacy_area(const char *area, bool *migrated)
+{
+    char source_dir[48];
+    snprintf(source_dir, sizeof(source_dir), "%s/%s", MOUNT_PATH, area);
+    DIR *dir = opendir(source_dir);
+    if (!dir) return (errno == ENOENT) ? ESP_OK : ESP_FAIL;
+
+    esp_err_t result = ESP_OK;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        char name[64];
+        if (!legacy_file_name(entry->d_name, name, sizeof(name))) continue;
+
+        char source[128];
+        snprintf(source, sizeof(source), "%s/%s", source_dir, entry->d_name);
+        struct stat st;
+        if (stat(source, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+            continue;
+        }
+
+        size_t len = (size_t)st.st_size;
+        if ((off_t)len != st.st_size) {
+            result = ESP_ERR_INVALID_SIZE;
+            break;
+        }
+        FILE *file = fopen(source, "rb");
+        if (!file) {
+            result = ESP_FAIL;
+            break;
+        }
+        char *data = malloc(len);
+        if (!data) {
+            fclose(file);
+            result = ESP_ERR_NO_MEM;
+            break;
+        }
+        bool read_ok = fread(data, 1, len, file) == len && !ferror(file);
+        fclose(file);
+
+        char destination[128];
+        screen_slot_path(area, name, destination, sizeof(destination));
+        if (!read_ok || write_file_replace(destination, data, len) != ESP_OK) {
+            free(data);
+            result = ESP_FAIL;
+            break;
+        }
+        free(data);
+        *migrated = true;
+        ESP_LOGI(TAG, "Migrated legacy %s/%s", area, name);
+    }
+    closedir(dir);
+    return result;
+}
+
+static esp_err_t migrate_legacy_files(void)
+{
+    if (screen_txn_revision() != 0) return ESP_OK;
+
+    recover_pending_writes_in("/spiffs/screens");
+    recover_pending_writes_in("/spiffs/images");
+
+    bool migrated = false;
+    esp_err_t err = migrate_legacy_area("screens", &migrated);
+    if (err == ESP_OK) err = migrate_legacy_area("images", &migrated);
+    if (err != ESP_OK) return err;
+    if (migrated) return screen_txn_note_customized();
+    return ESP_OK;
+}
+
 /* EMBED_TXTFILES appends a NUL terminator; the stored file must not include it */
 static size_t embedded_text_len(const char *start, const char *end)
 {
@@ -583,7 +672,12 @@ esp_err_t screen_store_mount(void)
 esp_err_t screen_store_seed_defaults(void)
 {
     if (!s_is_mounted) return ESP_ERR_INVALID_STATE;
-    store_lock();
+    if (!store_lock()) return ESP_ERR_NO_MEM;
+    esp_err_t err = migrate_legacy_files();
+    if (err != ESP_OK) {
+        store_unlock();
+        return err;
+    }
     seed_default_screens_if_empty();
     log_spiffs_usage("after seed");
     store_unlock();

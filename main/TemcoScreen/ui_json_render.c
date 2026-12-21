@@ -394,6 +394,7 @@ static int s_dirty_n;
 static char s_goto[40];
 static volatile bool s_goto_req;
 static char s_current[40];
+static uint32_t s_screen_generation;
 static char s_building[40];  /* screen name while build_children is running */
 static bool s_nav_lock;
 static lv_timer_t *s_nav_unlock_tmr;
@@ -660,6 +661,7 @@ static void set_current(const char *n)
 {
     taskENTER_CRITICAL(&s_lock);
     snprintf(s_current, sizeof(s_current), "%s", n ? n : "");
+    s_screen_generation++;
     taskEXIT_CRITICAL(&s_lock);
 }
 
@@ -2560,6 +2562,14 @@ bool ui_json_render_active(void)
 bool ui_json_render_busy(void)
 {
     return s_nav_lock;
+}
+
+uint32_t ui_json_render_generation(void)
+{
+    taskENTER_CRITICAL(&s_lock);
+    uint32_t generation = s_screen_generation;
+    taskEXIT_CRITICAL(&s_lock);
+    return generation;
 }
 
 bool ui_json_render_goto(const char *screen_name)

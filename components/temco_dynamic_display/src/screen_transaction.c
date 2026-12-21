@@ -87,6 +87,37 @@ static bool valid_screen_name(const char *name)
     return true;
 }
 
+static bool screen_json_is_renderable(const cJSON *root)
+{
+    if (!cJSON_IsObject(root)) return false;
+    const cJSON *widgets = cJSON_GetObjectItem(root, "widgets");
+    if (!cJSON_IsObject(widgets)) return false;
+
+    const cJSON *widget = NULL;
+    cJSON_ArrayForEach(widget, widgets) {
+        const cJSON *type = cJSON_GetObjectItem(widget, "type");
+        const cJSON *sub_type = cJSON_GetObjectItem(widget, "sub_type");
+        const cJSON *children = cJSON_GetObjectItem(widget, "children");
+        const cJSON *child = NULL;
+        bool has_widget_child = false;
+        cJSON_ArrayForEach(child, children) {
+            const cJSON *child_type = cJSON_GetObjectItem(child, "type");
+            if (cJSON_IsObject(child) && cJSON_IsString(child_type) &&
+                strcmp(child_type->valuestring, "Widget") == 0) {
+                has_widget_child = true;
+                break;
+            }
+        }
+        if (cJSON_IsObject(widget) && cJSON_IsString(type) &&
+            strcmp(type->valuestring, "Widget") == 0 &&
+            cJSON_IsString(sub_type) && strcmp(sub_type->valuestring, "screen") == 0 &&
+            cJSON_IsObject(children) && has_widget_child) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void discard_stale_deploy(void);
 
 static esp_err_t ensure_dir(const char *path)
@@ -792,7 +823,9 @@ esp_err_t screen_txn_stage(const char *deploy_id, const char *area, const char *
 
     /* V2: the body must be a JSON object */
     cJSON *parsed = cJSON_ParseWithLength(data, len);
-    if (!parsed) {
+    if (!cJSON_IsObject(parsed) ||
+        (strcmp(area, "screens") == 0 && !screen_json_is_renderable(parsed))) {
+        if (parsed) cJSON_Delete(parsed);
         if (err_code) *err_code = SCREEN_TXN_E_BAD_JSON;
         return ESP_ERR_INVALID_ARG;
     }
@@ -886,14 +919,17 @@ esp_err_t screen_txn_commit(const char *deploy_id, int *revision_out,
         bool ok = false;
         if (body) {
             cJSON *p = cJSON_ParseWithLength(body, flen);
-            ok = (p != NULL);
+            ok = cJSON_IsObject(p) &&
+                 (strcmp(a->valuestring, "screens") != 0 ||
+                  screen_json_is_renderable(p));
             if (p) cJSON_Delete(p);
             free(body);
         }
         if (!ok) {
             bad++;
             append_problem(problems, problems_len, a->valuestring, n->valuestring,
-                           "unparseable");
+                           strcmp(a->valuestring, "screens") == 0 ?
+                           "invalid_screen" : "unparseable");
         }
     }
 
@@ -911,7 +947,10 @@ esp_err_t screen_txn_commit(const char *deploy_id, int *revision_out,
         if (!body) continue;
         cJSON *p = cJSON_ParseWithLength(body, flen);
         free(body);
-        if (!p) continue;
+        if (!screen_json_is_renderable(p)) {
+            if (p) cJSON_Delete(p);
+            continue;
+        }
 
         const cJSON *bitmaps = cJSON_GetObjectItem(p, "bitmaps");
         const cJSON *bm = NULL;

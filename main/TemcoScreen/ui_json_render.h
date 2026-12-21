@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /* Registers the JSON renderer with the deploy API (status + hot reload). */
 void ui_json_render_register(void);
@@ -16,6 +17,9 @@ bool ui_json_render_active(void);
 /* True while LVGL is running a screen load-anim. Skip live label refresh so
  * it does not invalidate the sliding screens mid-frame. */
 bool ui_json_render_busy(void);
+
+/* Changes whenever the active JSON screen is entered or rebuilt. */
+uint32_t ui_json_render_generation(void);
 
 /* Maps the active JSON screen back to the compiled screen object it represents
  * so per-screen refresh/dispatch code that compares pointers keeps working.
