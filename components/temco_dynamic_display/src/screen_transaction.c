@@ -32,6 +32,7 @@
 
 #define MOUNT_PATH   "/spiffs"
 #define COMMIT_FILE  MOUNT_PATH "/commit.json"
+#define COMMIT_BACKUP_FILE MOUNT_PATH "/commit.json.bak"
 #define MARKER_FILE  MOUNT_PATH "/deploy.json"
 #define MAX_FILE_BYTES (256 * 1024)
 #define RESERVED_BYTES (64 * 1024)
@@ -39,6 +40,7 @@
 static char s_active = 'A';
 static int  s_revision = 0;
 static char s_start_screen[40];
+static bool s_commit_valid;
 static int  s_last_screens = 0;
 static int  s_last_images = 0;
 static bool s_ready = false;
@@ -67,6 +69,21 @@ static void slot_index(char slot, char *buf, size_t n)
 static char other_slot(char slot)
 {
     return (slot == 'A') ? 'B' : 'A';
+}
+
+static bool valid_screen_name(const char *name)
+{
+    if (!name || !name[0]) return false;
+    size_t len = strlen(name);
+    if (len >= sizeof(s_start_screen)) return false;
+    for (size_t i = 0; i < len; i++) {
+        char c = name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static void discard_stale_deploy(void);
@@ -252,27 +269,46 @@ static uint32_t commit_crc(char slot, int revision)
     return esp_rom_crc32_le(0, (const uint8_t *)body, (uint32_t)n);
 }
 
-static esp_err_t write_commit(char slot, int revision, const char *start_screen)
+static void format_commit(char *json, size_t json_len, char slot, int revision,
+                          const char *start_screen)
 {
-    char json[192];
-    snprintf(json, sizeof(json),
+    snprintf(json, json_len,
              "{\"record\":1,\"slot\":\"%c\",\"revision\":%d,\"start\":\"%.39s\",\"crc\":%u}",
              slot, revision, start_screen ? start_screen : "",
              (unsigned)commit_crc(slot, revision));
+}
+
+static esp_err_t write_commit(char slot, int revision, const char *start_screen)
+{
+    char json[192];
+    if (s_commit_valid) {
+        char previous[192];
+        if (slot == s_active) {
+            format_commit(previous, sizeof(previous), slot, revision, start_screen);
+        } else {
+            format_commit(previous, sizeof(previous), s_active, s_revision, s_start_screen);
+        }
+        esp_err_t backup_err = write_file_atomic(COMMIT_BACKUP_FILE, previous,
+                                                 strlen(previous));
+        if (backup_err != ESP_OK) return backup_err;
+    }
+    format_commit(json, sizeof(json), slot, revision, start_screen);
     esp_err_t err = write_file_atomic(COMMIT_FILE, json, strlen(json));
     if (err == ESP_OK) {
         s_active = slot;
         s_revision = revision;
         snprintf(s_start_screen, sizeof(s_start_screen), "%s", start_screen ? start_screen : "");
+        s_commit_valid = true;
         ESP_LOGI(TAG, "commit record -> slot %c revision %d", slot, revision);
     }
     return err;
 }
 
-static esp_err_t read_commit(char *slot_out, int *revision_out)
+static esp_err_t read_commit_file(const char *path, char *slot_out, int *revision_out,
+                                 char *start_out, size_t start_len)
 {
     size_t len = 0;
-    char *text = read_whole_file(COMMIT_FILE, &len);
+    char *text = read_whole_file(path, &len);
     if (!text) return ESP_ERR_NOT_FOUND;
 
     esp_err_t err = ESP_FAIL;
@@ -290,8 +326,11 @@ static esp_err_t read_commit(char *slot_out, int *revision_out)
             if ((s == 'A' || s == 'B') && (unsigned)crc->valuedouble == (unsigned)commit_crc(s, r)) {
                 if (slot_out) *slot_out = s;
                 if (revision_out) *revision_out = r;
-                snprintf(s_start_screen, sizeof(s_start_screen), "%s",
-                         (cJSON_IsString(start) && start->valuestring) ? start->valuestring : "");
+                if (start_out && start_len) {
+                    snprintf(start_out, start_len, "%s",
+                             (cJSON_IsString(start) && start->valuestring) ?
+                             start->valuestring : "");
+                }
                 err = ESP_OK;
             }
         }
@@ -299,6 +338,35 @@ static esp_err_t read_commit(char *slot_out, int *revision_out)
     }
     free(text);
     return err;
+}
+
+static esp_err_t read_commit(char *slot_out, int *revision_out)
+{
+    char primary_slot = 0, backup_slot = 0;
+    int primary_revision = 0, backup_revision = 0;
+    char primary_start[sizeof(s_start_screen)] = {0};
+    char backup_start[sizeof(s_start_screen)] = {0};
+    esp_err_t primary_err = read_commit_file(COMMIT_FILE, &primary_slot,
+                                             &primary_revision, primary_start,
+                                             sizeof(primary_start));
+    esp_err_t backup_err = read_commit_file(COMMIT_BACKUP_FILE, &backup_slot,
+                                            &backup_revision, backup_start,
+                                            sizeof(backup_start));
+    bool use_backup = backup_err == ESP_OK &&
+                      (primary_err != ESP_OK || backup_revision > primary_revision);
+    if (primary_err != ESP_OK && backup_err != ESP_OK) {
+        s_commit_valid = false;
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    char slot = use_backup ? backup_slot : primary_slot;
+    int revision = use_backup ? backup_revision : primary_revision;
+    snprintf(s_start_screen, sizeof(s_start_screen), "%s",
+             use_backup ? backup_start : primary_start);
+    if (slot_out) *slot_out = slot;
+    if (revision_out) *revision_out = revision;
+    s_commit_valid = true;
+    return ESP_OK;
 }
 
 /* ---------- deploy marker ---------- */
@@ -660,6 +728,9 @@ esp_err_t screen_txn_capacity(screen_txn_capacity_t *out)
 esp_err_t screen_txn_begin(const char *deploy_id, int revision, const char *start_screen)
 {
     if (!s_ready || !deploy_id || !deploy_id[0]) return ESP_ERR_INVALID_STATE;
+    if (start_screen && start_screen[0] && !valid_screen_name(start_screen)) {
+        return ESP_ERR_INVALID_ARG;
+    }
 
     if (revision != 0 && revision <= s_revision) {
         return ESP_ERR_INVALID_VERSION;
@@ -782,6 +853,8 @@ esp_err_t screen_txn_commit(const char *deploy_id, int *revision_out,
     int bad = 0;
     int screens = 0;
     int images = 0;
+    const char *effective_start = marker.start_screen[0] ?
+                                  marker.start_screen : "start_up_screen";
     const cJSON *it = NULL;
     cJSON_ArrayForEach(it, entries) {
         const cJSON *a = cJSON_GetObjectItem(it, "area");
@@ -836,12 +909,19 @@ esp_err_t screen_txn_commit(const char *deploy_id, int *revision_out,
         }
         cJSON_Delete(p);
     }
+    bool start_present = index_has(entries, "screens", effective_start);
     cJSON_Delete(entries);
 
     /* an empty slot must never become active: it would paint nothing and there
      * would be no screen to fall back to */
     if (screens == 0) {
         append_problem(problems, problems_len, "screens", "*", "empty");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (!start_present) {
+        append_problem(problems, problems_len, "screens", effective_start,
+                       "missing_start_screen");
         return ESP_ERR_INVALID_STATE;
     }
 

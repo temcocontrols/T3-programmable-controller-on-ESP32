@@ -315,6 +315,7 @@ static void bridge_attach(lv_obj_t *o, const char *name)
 typedef struct {
     lv_obj_t *kb;
     lv_obj_t *scope;
+    lv_timer_t *timer;
     char target[32];
 } kb_target_t;
 
@@ -325,10 +326,39 @@ static int s_kb_target_count;
 static void kb_target_timer_cb(lv_timer_t *t)
 {
     kb_target_t *r = lv_timer_get_user_data(t);
-    if (!r) return;
+    if (!r || !r->kb || !r->scope) return;
+    r->timer = NULL;
     lv_obj_t *ta = find_named(r->scope, r->target);
     if (ta && r->kb) lv_keyboard_set_textarea(r->kb, ta);
     else ESP_LOGW(TAG, "keyboard target %s not found", r->target);
+}
+
+static void forget_screen_keyboard_refs(lv_obj_t *screen)
+{
+    int kept = 0;
+    for (int i = 0; i < s_keyboard_count; i++) {
+        lv_obj_t *kb = s_keyboards[i];
+        if (!kb || !lv_obj_is_valid(kb)) continue;
+        if (lv_obj_get_screen(kb) == screen) {
+            lv_keyboard_set_textarea(kb, NULL);
+            continue;
+        }
+        s_keyboards[kept++] = kb;
+    }
+    for (int i = kept; i < s_keyboard_count; i++) s_keyboards[i] = NULL;
+    s_keyboard_count = kept;
+
+    for (int i = 0; i < s_kb_target_count; i++) {
+        kb_target_t *r = &s_kb_targets[i];
+        bool remove = !r->scope || !lv_obj_is_valid(r->scope) ||
+                      lv_obj_get_screen(r->scope) == screen;
+        if (remove) {
+            if (r->timer) {
+                lv_timer_delete(r->timer);
+            }
+            memset(r, 0, sizeof(*r));
+        }
+    }
 }
 
 static bool s_active;
@@ -2009,13 +2039,24 @@ static void build_children(lv_obj_t *parent, const cJSON *children)
             /* forward-compatible: JSON may name the textarea this keyboard drives */
             const char *kt = jstr(w, "textarea");
             if (!kt) kt = jstr(w, "target");
-            if (kt && kt[0] && s_kb_target_count < MAX_KB_TARGETS) {
-                kb_target_t *r = &s_kb_targets[s_kb_target_count++];
-                r->kb = o;
-                r->scope = o;
-                snprintf(r->target, sizeof(r->target), "%s", kt);
-                lv_timer_t *t = lv_timer_create(kb_target_timer_cb, 1, r);
-                if (t) lv_timer_set_repeat_count(t, 1);
+            if (kt && kt[0]) {
+                int target_index = 0;
+                while (target_index < s_kb_target_count &&
+                       s_kb_targets[target_index].kb) {
+                    target_index++;
+                }
+                if (target_index == s_kb_target_count &&
+                    s_kb_target_count < MAX_KB_TARGETS) {
+                    s_kb_target_count++;
+                }
+                if (target_index < MAX_KB_TARGETS) {
+                    kb_target_t *r = &s_kb_targets[target_index];
+                    r->kb = o;
+                    r->scope = o;
+                    snprintf(r->target, sizeof(r->target), "%s", kt);
+                    r->timer = lv_timer_create(kb_target_timer_cb, 1, r);
+                    if (r->timer) lv_timer_set_repeat_count(r->timer, 1);
+                }
             }
         }
 
@@ -2160,8 +2201,6 @@ static void delete_screens(void)
      * objects so those pointers never dangle */
     ui_json_bind_restore();
     s_named_count = 0;
-    s_keyboard_count = 0;
-    s_kb_target_count = 0;
     s_content_n = 0;
     s_kbd_n = 0;
     s_prewarm_count = 0;
@@ -2172,9 +2211,14 @@ static void delete_screens(void)
     s_watch_n = 0;
 #endif
     for (int i = 0; i < s_screen_count; i++) {
-        if (s_screens[i].scr) lv_obj_delete(s_screens[i].scr);
+        if (s_screens[i].scr) {
+            forget_screen_keyboard_refs(s_screens[i].scr);
+            lv_obj_delete(s_screens[i].scr);
+        }
         s_screens[i].scr = NULL;
     }
+    s_keyboard_count = 0;
+    s_kb_target_count = 0;
     s_screen_count = 0;
 }
 
@@ -2190,6 +2234,7 @@ static void drop_cached_index(int i)
 {
     if (i < 0 || i >= s_screen_count) return;
     if (s_screens[i].scr && lv_obj_is_valid(s_screens[i].scr)) {
+        forget_screen_keyboard_refs(s_screens[i].scr);
         lv_obj_delete(s_screens[i].scr);
     }
     for (int j = i; j < s_screen_count - 1; j++) {

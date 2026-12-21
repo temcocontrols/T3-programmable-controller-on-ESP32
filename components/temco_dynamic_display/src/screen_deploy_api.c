@@ -415,6 +415,10 @@ static esp_err_t begin_handler(httpd_req_t *req)
                  screen_txn_revision());
         return send_json(req, "422 Unprocessable Entity", buf);
     }
+    if (err == ESP_ERR_INVALID_ARG) {
+        return send_json(req, "422 Unprocessable Entity",
+                         "{\"error\":\"bad_start_screen\"}");
+    }
     if (err == ESP_ERR_INVALID_STATE) {
         return send_jsonf(req, "409 Conflict", "{\"error\":\"deploy_in_progress\"}");
     }
