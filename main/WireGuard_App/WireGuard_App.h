@@ -18,6 +18,7 @@
 #define WIREGUARD_APP_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <esp_err.h>
 #include <esp_wireguard.h>
 
@@ -61,6 +62,29 @@ void wireguard_write_by_block(uint16_t addr, uint8_t HeadLen, uint8_t *pData);
 esp_err_t wireguard_app_peer_is_up(wireguard_ctx_t *ctx);
 bool wireguard_app_is_ready(void);
 void wireguard_app_request_reload(void);
+
+/**
+ * @brief Generate a new device key pair (base64), same role as T3000
+ *        "Generate Device Key". Does not write flash by itself.
+ *
+ * @param private_b64 Output buffer for private key string (>= 45 bytes).
+ * @param private_b64_len Size of private_b64.
+ * @param public_b64 Output buffer for device public key string (>= 45 bytes).
+ * @param public_b64_len Size of public_b64.
+ */
+esp_err_t wireguard_app_generate_device_keys(char *private_b64, size_t private_b64_len,
+                                             char *public_b64, size_t public_b64_len);
+
+/**
+ * @brief Generate a WireGuard pre-shared key (base64).
+ */
+esp_err_t wireguard_app_generate_psk(char *psk_b64, size_t psk_b64_len);
+
+/**
+ * @brief Derive device public key (base64) from a base64 private key.
+ */
+esp_err_t wireguard_app_public_from_private(const char *private_b64,
+                                            char *public_b64, size_t public_b64_len);
 
 /**
  * @brief Set the WireGuard interface as the default route.

@@ -10,15 +10,13 @@
 #include "user_data.h"
 #include "flash.h"
 
-/* IDF bacnet builds with NEW_IO=1, so inputs/outputs/vars live in the app. */
+/* IDF bacnet builds with NEW_IO=1, so inputs/outputs/vars live in the app.
+ * Do not redefine wireguard_point / gsm_status_point / mqtt_point / snmp_point
+ * here — those are already provided by IDF temco_bacnet user_data.c.
+ */
 EXT_RAM_BSS_ATTR Str_in_point inputs[MAX_INS];
 EXT_RAM_BSS_ATTR Str_out_point outputs[MAX_OUTS];
 EXT_RAM_BSS_ATTR Str_variable_point vars[MAX_VARS + 12];
-
-EXT_RAM_BSS_ATTR Str_Wireguard_point wireguard_point;
-EXT_RAM_BSS_ATTR Str_Gsm_status_point gsm_status_point;
-EXT_RAM_BSS_ATTR Str_Mqtt_point mqtt_point;
-EXT_RAM_BSS_ATTR Str_Snmp_point snmp_point;
 
 uint8_t flag_receive_rmbp;
 

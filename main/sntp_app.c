@@ -37,11 +37,12 @@
 #include "wifi.h"
 #include "esp_sntp.h"
 #include "esp_netif.h"
+#include "flash.h"
 
 static const char *TAG = "sntp";
 
 /* ── Tunables ─────────────────────────────────────────────────────────────── */
-#define SNTP_RETRY_INTERVAL_SEC   20    /* seconds between re-init attempts    */
+#define SNTP_RETRY_INTERVAL_SEC   45    /* wait this long before re-init       */
 #define SNTP_MAX_RETRY_COUNT      10    /* retries before declaring timeout    */
 #define SNTP_RESYNC_INTERVAL_SEC  (24u * 3600u)  /* daily re-sync             */
 #define SNTP_MIN_VALID_YEAR       2024  /* reject timestamps older than this   */
@@ -83,6 +84,52 @@ static const char *const s_fallback_sntp_ips[] = {
 };
 
 static bool s_use_ip_ntp; /* once set, skip all further hostname DNS for NTP */
+
+static void sntp_save_cached_time(time_t ts)
+{
+    nvs_handle_t h;
+    if (nvs_open(STORAGE_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    if (nvs_set_i64(h, FLASH_LAST_UNIX_TIME, (int64_t)ts) == ESP_OK) {
+        nvs_commit(h);
+    }
+    nvs_close(h);
+}
+
+void sntp_restore_cached_time(void)
+{
+    nvs_handle_t h;
+    int64_t ts = 0;
+    struct timeval tv;
+    struct tm t;
+
+    if (nvs_open(STORAGE_NAMESPACE, NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    esp_err_t err = nvs_get_i64(h, FLASH_LAST_UNIX_TIME, &ts);
+    nvs_close(h);
+    if (err != ESP_OK || ts <= 0) {
+        return;
+    }
+
+    {
+        time_t tsec = (time_t)ts;
+        gmtime_r(&tsec, &t);
+        if ((t.tm_year + 1900) < SNTP_MIN_VALID_YEAR) {
+            return;
+        }
+        tv.tv_sec = tsec;
+        tv.tv_usec = 0;
+    }
+    if (settimeofday(&tv, NULL) == 0) {
+        Get_RTC_by_timestamp((U32_T)ts, &Rtc, 1);
+        /* Update soft rtc_date without touching missing PCF on Hub. */
+        Rtc_Set(Rtc.Clk.year, Rtc.Clk.mon, Rtc.Clk.day,
+                Rtc.Clk.hour, Rtc.Clk.min, Rtc.Clk.sec, 0);
+        ESP_LOGW(TAG, "Restored cached time from NVS (unix=%lld)", (long long)ts);
+    }
+}
 
 /* ── Internal helpers ─────────────────────────────────────────────────────── */
 
@@ -195,9 +242,9 @@ static void sntp_apply_server_slots(void)
     }
 
     esp_sntp_setservername(0, sntp_server);
-    esp_sntp_setservername(1, "time.google.com");
-    esp_sntp_setservername(2, "time.cloudflare.com");
-    esp_sntp_setservername(3, "pool.ntp.org");
+    esp_sntp_setservername(1, "cn.pool.ntp.org");
+    esp_sntp_setservername(2, "time.windows.com");
+    esp_sntp_setservername(3, "time.cloudflare.com");
 }
 
 static void sntp_log_dns(const char *host)
@@ -238,27 +285,45 @@ static void sntp_do_init(void)
 
     esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
 
-    /* Slot 0: caller-supplied server (sntp_server[] set before calling us) */
-    if (Modbus.en_sntp == 5 && sntp_server[0] != '\0' && !s_use_ip_ntp)
-    {
-        ESP_LOGI(TAG, "Using custom SNTP server from Modbus config: '%s'", sntp_server);
-    }
-    else if (s_use_ip_ntp)
+    /*
+     * Primary server follows Modbus.en_sntp / UI dropdown when not on IPv4-only path:
+     *   2 → time.windows.com
+     *   3 → cn.pool.ntp.org
+     *   4 → time.nist.gov
+     *   5 → customer string in sntp_server[]
+     */
+    if (s_use_ip_ntp)
     {
         sntp_pick_ipv4_server();
         ESP_LOGI(TAG, "Using IPv4 NTP server '%s'", sntp_server);
     }
+    else if (Modbus.en_sntp == 5 && sntp_server[0] != '\0')
+    {
+        ESP_LOGI(TAG, "Using custom SNTP server from Modbus config: '%s'", sntp_server);
+    }
     else
     {
-        const unsigned nservers = sizeof(s_fallback_sntp_servers) / sizeof(s_fallback_sntp_servers[0]);
-        const char *name = s_fallback_sntp_servers[s_fallback_sntp_index % nservers];
-        strncpy(sntp_server, name, sizeof(sntp_server) - 1);
+        switch (Modbus.en_sntp) {
+        case 2:
+            strncpy(sntp_server, "time.windows.com", sizeof(sntp_server) - 1);
+            break;
+        case 3:
+            strncpy(sntp_server, "cn.pool.ntp.org", sizeof(sntp_server) - 1);
+            break;
+        case 4:
+            strncpy(sntp_server, "time.nist.gov", sizeof(sntp_server) - 1);
+            break;
+        default: {
+            const unsigned nservers = sizeof(s_fallback_sntp_servers) / sizeof(s_fallback_sntp_servers[0]);
+            const char *name = s_fallback_sntp_servers[s_fallback_sntp_index % nservers];
+            strncpy(sntp_server, name, sizeof(sntp_server) - 1);
+            s_fallback_sntp_index = (uint8_t)((s_fallback_sntp_index + 1) % nservers);
+            break;
+        }
+        }
         sntp_server[sizeof(sntp_server) - 1] = '\0';
-        ESP_LOGW(TAG, "No custom SNTP server configured; using '%s' (%u/%u)",
-                 sntp_server,
-                 (unsigned)(s_fallback_sntp_index % nservers) + 1,
-                 nservers);
-        s_fallback_sntp_index = (uint8_t)((s_fallback_sntp_index + 1) % nservers);
+        ESP_LOGI(TAG, "SNTP primary server (en_sntp=%u): '%s'",
+                 (unsigned)Modbus.en_sntp, sntp_server);
     }
 
     sntp_log_dns_servers();
@@ -317,8 +382,13 @@ void time_sync_notification_cb(struct timeval *tv)
     flag_Update_Sntp  = 1;
     Update_Sntp_Retry = 0;
     s_fallback_sntp_index = 0;   /* next session starts at first fallback */
-    s_use_ip_ntp      = false; /* allow hostname again after a good sync */
+    /* Hub keeps IPv4 NTP — DNS is often flaky on LTE / dual-WAN. */
+    if (Modbus.mini_type != PROJECT_HUB) {
+        s_use_ip_ntp = false; /* allow hostname again after a good sync */
+    }
     s_resync_tick     = 0;   /* reset 24-hour counter */
+
+    sntp_save_cached_time(tv->tv_sec);
 
     sntp_stop_safe();        /* we drive re-sync from update_sntp(); stop polling */
 
@@ -411,11 +481,13 @@ static bool sntp_underlay_ready(void)
  */
 void update_sntp(void)
 {
-    /* WireGuard gateway / Hub: force NTP on, disable PC time-sync */
+    /* WireGuard gateway / Hub: require NTP on (keep 2..5), disable PC sync, prefer IPv4 */
     if (Modbus.mini_type == PROJECT_WIREGUARD_GATEWAY)
     {
-        Modbus.en_sntp = 2;
+        if (Modbus.en_sntp < 2 || Modbus.en_sntp > 5)
+            Modbus.en_sntp = 2;
         Setting_Info.reg.en_time_sync_with_pc = 0;
+        s_use_ip_ntp = true;
     }
 
     if (Modbus.en_sntp < 2)
@@ -450,20 +522,29 @@ void update_sntp(void)
         if (s_retry_tick >= SNTP_RETRY_INTERVAL_SEC) {
             s_retry_tick = 0;
 
-            if (Update_Sntp_Retry < SNTP_MAX_RETRY_COUNT) {
-                Update_Sntp_Retry++;
-                ESP_LOGW(TAG, "NTP retry %d/%d", Update_Sntp_Retry, SNTP_MAX_RETRY_COUNT);
-                ESP_LOGI(TAG, "sntp_select_time_server");
-                sntp_select_time_server(Modbus.en_sntp);
-            } else {
-                /* All retries exhausted */
+            if (Update_Sntp_Retry >= SNTP_MAX_RETRY_COUNT) {
                 ESP_LOGE(TAG, "NTP sync failed after %d retries", Update_Sntp_Retry);
                 debug_info((char *)"update SNTP fail");
-
                 Update_Sntp_Retry = 0;
                 flag_Update_Sntp  = 1;
                 sntpc_Conns_State = SNTP_STATE_TIMEOUT;
                 sntp_stop_safe();
+            } else {
+                /*
+                 * First window: keep the live session (old code stop/re-init
+                 * every 20 s discarded in-flight replies). Later windows:
+                 * rotate server and re-init.
+                 */
+                Update_Sntp_Retry++;
+                if (Update_Sntp_Retry == 1 &&
+                    sntpc_Conns_State == SNTP_STATE_WAIT &&
+                    esp_sntp_enabled()) {
+                    ESP_LOGW(TAG, "NTP still waiting (1/%d) — keep session",
+                             SNTP_MAX_RETRY_COUNT);
+                } else {
+                    ESP_LOGW(TAG, "NTP retry %d/%d", Update_Sntp_Retry, SNTP_MAX_RETRY_COUNT);
+                    sntp_select_time_server(Modbus.en_sntp);
+                }
             }
         }
 

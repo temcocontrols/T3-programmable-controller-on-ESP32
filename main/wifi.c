@@ -18,6 +18,7 @@
 #include "esp_netif_ip_addr.h"
 #include "wifi_web_server.h"
 #include "modbus.h"
+#include "hub_network_manager.h"
 
 static const char *TAG = "WIFI";
 
@@ -203,6 +204,11 @@ static void wifi_event_handler(
 
                 wifi_retry_count = 0;
                 SSID_Info.IP_Wifi_Status = WIFI_NORMAL;
+
+                /* Hub: if ETH is unproven, restore Wi-Fi as default WAN for NTP. */
+                if (Modbus.mini_type == PROJECT_HUB) {
+                    hub_network_manager_select_active_interface();
+                }
 
                 if (s_wifi_event_group)
                     xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);

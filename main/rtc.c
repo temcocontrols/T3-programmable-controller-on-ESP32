@@ -594,7 +594,10 @@ uint32_t Rtc_Set(uint16_t syear, uint8_t smon, uint8_t sday, uint8_t hour, uint8
 		rtc_date.year = syear + 2000;
 		rtc_date.day = sday;
 		system_timer = 0;
-		PCF_SetDateTime(&rtc_date);
+		/* Hub has no PCF8563 / I2C RTC — skip chip write to avoid i2c driver errors. */
+		if (Modbus.mini_type != PROJECT_HUB) {
+			PCF_SetDateTime(&rtc_date);
+		}
 		Test[38]++;
 	}
 	// if no rtc chip

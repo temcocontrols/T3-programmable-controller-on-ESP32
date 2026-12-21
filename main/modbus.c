@@ -944,6 +944,10 @@ void responseModbusData(uint8_t  *bufadd, uint8_t type, uint16_t rece_size,uint8
         crc16_byte((*(bufadd + 5 + headlen)<<1));
         for(i = 0; i < num; i++)
         {
+            /* Prevent high-byte bleed from previous register in multi-read
+             * (e.g. timezone=800 -> REG27=770, REG28-31=768). */
+            temp1 = 0;
+            temp2 = 0;
             address = (uint16_t)((*(bufadd+2 + headlen))<<8) + (*(bufadd+3 + headlen)) + i;
 
             if((address >= MODBUS_AIRLAB_REG_START) &&
@@ -1314,6 +1318,7 @@ void responseModbusData(uint8_t  *bufadd, uint8_t type, uint16_t rece_size,uint8
 			}
 			else
 			{
+				temp1 = 0;
 				temp2 = 0;
 			}
 

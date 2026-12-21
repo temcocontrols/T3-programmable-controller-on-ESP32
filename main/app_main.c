@@ -5051,6 +5051,11 @@ void app_main()
  	xTaskCreate(Timer_task,"timer_task",6000, NULL, 13, &main_task_handle[13]);
 #endif
 
+	/* Hub has no PCF RTC — restore last NTP time so WireGuard is not stuck at 1970. */
+	if (Modbus.mini_type == PROJECT_HUB) {
+		sntp_restore_cached_time();
+	}
+
 	/* WireGuard manager: starts gateway task only when Modbus enable is set */
 	if(Modbus.mini_type == PROJECT_WIREGUARD_GATEWAY || Modbus.mini_type == MINI_TSTAT11)
 	{
