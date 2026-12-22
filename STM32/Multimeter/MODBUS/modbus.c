@@ -5,6 +5,13 @@
 #define ID 254
 #define SOFTVER_VER 3
 
+#define MODBUS_MAX_READ_REGS	125
+#define TEST_REG_COUNT			300
+
+/* Header (3) + data + CRC (2) must fit uart_send and the u8 length passed to USART_SendDataString. */
+typedef char read_reply_fits_uart_send[(5 + 2 * MODBUS_MAX_READ_REGS <= USART_SEND_LEN) ? 1 : -1];
+typedef char read_reply_fits_send_len[(5 + 2 * MODBUS_MAX_READ_REGS <= 255) ? 1 : -1];
+
 #if 1
 u16 update_flash_status = 0; 
 
@@ -22,7 +29,7 @@ u8  Station_NUM= 12;
 u8 tx_count;
 u8 rx_count;
  
-u16 test[300];
+u16 test[TEST_REG_COUNT];
 
 #define REGISTER_COUNT		(sizeof(test) / sizeof(test[0]))
 // Largest function 3 quantity Modbus allows; its reply (3 + 250 + 2 bytes)
@@ -167,7 +174,7 @@ void internalDeal(u16 start_address)
 			{  
 				update_flash_status = USART_RX_BUF[5]; 
 			}	
-			else  // write test
+			else if(start_address < TEST_REG_COUNT)  // write test
 			{
 				test[start_address] = USART_RX_BUF[5] + USART_RX_BUF[4] * 256;
 			}
@@ -268,10 +275,19 @@ static void responseData(u16 start_address)
 				crc16_byte(0);
 				crc16_byte(101);
 			}
-			else
+			else if(address < TEST_REG_COUNT)
 			{
 				temp1 = test[address] >> 8 ;
 				temp2 = test[address]; 
+				uart_send[send_cout++] = temp1 ;
+				uart_send[send_cout++] = temp2 ;
+				crc16_byte(temp1);
+				crc16_byte(temp2);
+			}
+			else
+			{
+				temp1 = 0 ;
+				temp2 = 0 ;
 				uart_send[send_cout++] = temp1 ;
 				uart_send[send_cout++] = temp2 ;
 				crc16_byte(temp1);
