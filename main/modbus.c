@@ -772,7 +772,7 @@ void uart0_rx_task(void *pvParameters)
 						{
 							if (uart_rsv[0] == Modbus.address || uart_rsv[0] == 255)
 							{
-								handler_private_transfer(uart_rsv, 0, NULL, 0xa0);
+								handler_private_transfer(uart_rsv, len, NULL, 0xa0);
 							}
 						}
 						else
@@ -860,7 +860,7 @@ void uart2_rx_task(void *pvParameters)
 					if(uart_rsv[1] == TEMCO_MODBUS)	// temco private modbus
 					{
 						if(uart_rsv[0] ==  Modbus.address || uart_rsv[0] == 255)
-							handler_private_transfer(uart_rsv,0,NULL,0xa2);
+							handler_private_transfer(uart_rsv,len,NULL,0xa2);
 					}
 					else
 					{
