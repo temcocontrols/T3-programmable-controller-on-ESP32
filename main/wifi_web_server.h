@@ -11,7 +11,7 @@ extern "C" {
 // Initialize mDNS service (accessible via http://tstat.local)
 void init_mdns_service(void);
 
-// Start SoftAP mode (SSID: T3_Admin, Pass: T3_Admin)
+// Start SoftAP mode (SSID: T3_Admin, passphrase: per-device setup key generated once and kept in NVS)
 esp_err_t wifi_start_softap(void);
 
 // Start HTTP Web Server on port 80

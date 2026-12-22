@@ -9,12 +9,17 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_http_server.h"
+#include "esp_random.h"
 #include "mdns.h"
+#include "nvs.h"
 
 #include "wifi.h"
 #include "flash.h"
 #include "wifi_web_server.h"
 #include "define.h"
+
+#define SETUP_KEY_LEN       12
+#define SETUP_KEY_NVS_KEY   "SETUP_AP_KEY"
 
 static const char *TAG = "WIFI_WEB";
 static httpd_handle_t server = NULL;
@@ -43,6 +48,7 @@ static const char INDEX_HTML[] =
 "<form id='f' onsubmit='save(event)'>"
 "<label>SSID</label><input type='text' id='ssid' name='ssid' required>"
 "<label>Password</label><input type='password' id='pass' name='password'>"
+"<label>Device Setup Key</label><input type='password' id='key' name='setup_key' required>"
 "<button type='submit'>Save & Connect</button>"
 "</form>"
 "<div id='status'></div>"
@@ -59,9 +65,9 @@ static const char INDEX_HTML[] =
 "function save(e){"
 "e.preventDefault();"
 "document.getElementById('status').innerText='Saving...';"
-"let body='ssid='+encodeURIComponent(document.getElementById('ssid').value)+'&password='+encodeURIComponent(document.getElementById('pass').value);"
+"let body='ssid='+encodeURIComponent(document.getElementById('ssid').value)+'&password='+encodeURIComponent(document.getElementById('pass').value)+'&setup_key='+encodeURIComponent(document.getElementById('key').value);"
 "fetch('/save',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})"
-".then(r=>r.text()).then(t=>document.getElementById('status').innerText='Saved! Device rebooting...')"
+".then(r=>r.text().then(t=>document.getElementById('status').innerText=t=='INVALID_SETUP_KEY'?'Rejected: check the device setup key':'Saved! Device rebooting...'))"
 ".catch(()=>document.getElementById('status').innerText='Done');"
 "}"
 "</script></body></html>";
@@ -85,12 +91,72 @@ void init_mdns_service(void)
     ESP_LOGE(TAG, "mDNS initialized. Hostname: http://tstat.local");
 }
 
-// Start SoftAP mode (SSID: T3_Admin, Password: T3_Admin)
+static int setup_key_load_or_create(char *key, size_t key_size)
+{
+    static const char alphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    nvs_handle_t handle;
+    size_t len = key_size;
+
+    if (key_size < SETUP_KEY_LEN + 1) return 0;
+    memset(key, 0, key_size);
+
+    if (nvs_open(STORAGE_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
+        return 0;
+    }
+    if (nvs_get_str(handle, SETUP_KEY_NVS_KEY, key, &len) == ESP_OK && strlen(key) == SETUP_KEY_LEN) {
+        nvs_close(handle);
+        return 1;
+    }
+
+    // Called only after esp_wifi_start(), so the RF subsystem feeds the hardware RNG.
+    uint8_t raw[SETUP_KEY_LEN];
+    esp_fill_random(raw, sizeof(raw));
+    for (int i = 0; i < SETUP_KEY_LEN; i++) {
+        key[i] = alphabet[raw[i] & 0x1f];
+    }
+    key[SETUP_KEY_LEN] = '\0';
+    memset(raw, 0, sizeof(raw));
+
+    if (nvs_set_str(handle, SETUP_KEY_NVS_KEY, key) != ESP_OK || nvs_commit(handle) != ESP_OK) {
+        nvs_close(handle);
+        memset(key, 0, key_size);
+        return 0;
+    }
+    nvs_close(handle);
+    ESP_LOGW(TAG, "Generated device setup key: %s", key);
+    return 1;
+}
+
+static int setup_key_equals(const char *a, const char *b)
+{
+    size_t la = strlen(a);
+    size_t lb = strlen(b);
+    unsigned char diff = (unsigned char)(la != lb);
+    for (size_t i = 0; i < la && i < lb; i++) {
+        diff |= (unsigned char)(a[i] ^ b[i]);
+    }
+    return la > 0 && diff == 0;
+}
+
+// Start SoftAP mode (SSID: T3_Admin, WPA2 passphrase: per-device setup key kept in NVS)
 esp_err_t wifi_start_softap(void)
 {
+    char key[SETUP_KEY_LEN + 1];
+    if (!setup_key_load_or_create(key, sizeof(key))) {
+        ESP_LOGE(TAG, "No device setup key available; SoftAP not started");
+        return ESP_FAIL;
+    }
+
     wifi_mode_t mode;
     if (esp_wifi_get_mode(&mode) == ESP_OK && (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA)) {
-        return ESP_OK; // SoftAP already running
+        // The Wi-Fi driver persists AP config in NVS, so a running AP may still carry an older passphrase.
+        wifi_config_t current;
+        if (esp_wifi_get_config(WIFI_IF_AP, &current) == ESP_OK &&
+            current.ap.authmode == WIFI_AUTH_WPA_WPA2_PSK &&
+            strncmp((const char *)current.ap.password, key, sizeof(current.ap.password)) == 0) {
+            memset(key, 0, sizeof(key));
+            return ESP_OK;
+        }
     }
 
     esp_netif_t *ap_netif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
@@ -101,17 +167,23 @@ esp_err_t wifi_start_softap(void)
     wifi_config_t wifi_ap_config = {
         .ap = {
             .ssid = "T3_Admin",
-            .password = "T3_Admin",
             .ssid_len = strlen("T3_Admin"),
             .channel = 1,
             .authmode = WIFI_AUTH_WPA_WPA2_PSK,
             .max_connection = 4,
         },
     };
+    memcpy(wifi_ap_config.ap.password, key, SETUP_KEY_LEN);
+    memset(key, 0, sizeof(key));
 
     esp_wifi_set_mode(WIFI_MODE_APSTA);
-    esp_wifi_set_config(WIFI_IF_AP, &wifi_ap_config);
-    ESP_LOGI(TAG, "SoftAP started. SSID: T3_Admin, Password: T3_Admin");
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_AP, &wifi_ap_config);
+    memset(&wifi_ap_config, 0, sizeof(wifi_ap_config));
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "SoftAP config failed: %d", err);
+        return err;
+    }
+    ESP_LOGI(TAG, "SoftAP started. SSID: T3_Admin (passphrase: device setup key)");
     return ESP_OK;
 }
 
@@ -199,6 +271,27 @@ static esp_err_t scan_get_handler(httpd_req_t *req)
     return res;
 }
 
+// Copy the value of "name=" from an x-www-form-urlencoded body, stopping at '&'.
+static void form_field(const char *body, const char *name, char *out, size_t out_size)
+{
+    size_t name_len = strlen(name);
+    const char *p = body;
+
+    out[0] = '\0';
+    while (p && *p) {
+        if (strncmp(p, name, name_len) == 0 && p[name_len] == '=') {
+            p += name_len + 1;
+            size_t n = strcspn(p, "&");
+            if (n > out_size - 1) n = out_size - 1;
+            memcpy(out, p, n);
+            out[n] = '\0';
+            return;
+        }
+        p = strchr(p, '&');
+        if (p) p++;
+    }
+}
+
 // POST /save
 static esp_err_t save_post_handler(httpd_req_t *req)
 {
@@ -211,25 +304,22 @@ static esp_err_t save_post_handler(httpd_req_t *req)
 
     char ssid[64] = {0};
     char password[32] = {0};
+    char given_key[SETUP_KEY_LEN + 8] = {0};
+    char device_key[SETUP_KEY_LEN + 1];
 
-    char *s = strstr(content, "ssid=");
-    if (s) {
-        s += 5;
-        char *end = strchr(s, '&');
-        if (end) {
-            int len = end - s;
-            if (len > 63) len = 63;
-            strncpy(ssid, s, len);
-        } else {
-            strncpy(ssid, s, 63);
-        }
+    form_field(content, "setup_key", given_key, sizeof(given_key));
+    if (!setup_key_load_or_create(device_key, sizeof(device_key)) ||
+        !setup_key_equals(given_key, device_key)) {
+        memset(device_key, 0, sizeof(device_key));
+        memset(content, 0, sizeof(content));
+        httpd_resp_sendstr(req, "INVALID_SETUP_KEY");
+        return ESP_OK;
     }
+    memset(device_key, 0, sizeof(device_key));
 
-    char *p = strstr(content, "password=");
-    if (p) {
-        p += 9;
-        strncpy(password, p, 31);
-    }
+    form_field(content, "ssid", ssid, sizeof(ssid));
+    form_field(content, "password", password, sizeof(password));
+    memset(content, 0, sizeof(content));
 
     // URL decode basic space '+'
     for (char *c = ssid; *c; c++) if (*c == '+') *c = ' ';
