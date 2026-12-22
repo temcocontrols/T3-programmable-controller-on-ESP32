@@ -35,6 +35,8 @@
 
 
 #include <stdint.h>
+#include <stddef.h>
+#include <string.h>
 
 
 // for temoc private application
@@ -118,6 +120,10 @@ uint8_t invoke_id;
 uint8_t header_len;
 uint16_t transfer_len;
 
+/* Largest read payload: leaves room in a MAX_APDU buffer for the private
+ * header or the 14-byte modbus header plus CRC. */
+#define PRIVATE_READ_MAX_LEN	500
+
 void TCP_IP_Init(void);
 void update_timers( void );
 
@@ -179,6 +185,9 @@ void Get_Pkt_Bac_to_Modbus(Str_user_data_header * header)
 	}
 	else if(header->command == WRITE_BACNET_TO_MDOBUS)
 	{
+		if(header->total_length > sizeof(bacnet_to_modbus) + 7 ||
+			header->total_length + 2 > sizeof(buf))
+			return;
 		if(header->total_length - 7 > 2) // muti-write
 		{
 			buf[1] = 0x10;
@@ -204,6 +213,54 @@ void Get_Pkt_Bac_to_Modbus(Str_user_data_header * header)
 	buf[len + 1] = (U8_T)(crc_check);	
 	responseCmd(4/*BAC_TO_MODBUS*/,buf);	// get bacnet_to_modbus
 
+}
+
+/* Bind ptr to obj[idx] and record how many bytes of obj remain from there. */
+#define PT_BIND_ELEM(obj, idx) do { \
+	if((size_t)(idx) < sizeof(obj) / sizeof((obj)[0])) { \
+		ptr = (uint8_t *)&(obj)[idx]; \
+		dst_avail = sizeof(obj) - (size_t)(idx) * sizeof((obj)[0]); \
+	} } while(0)
+
+#define PT_BIND_WHOLE(obj) do { \
+	ptr = (uint8_t *)&(obj); \
+	dst_avail = sizeof(obj); \
+	} while(0)
+
+/* Bytes of the IN/OUT/VAR entries start..end, or 0 unless put_io_buf maps every
+   one of them to consecutive entries of its table (it returns a scratch entry
+   for an index past the table). */
+static size_t pt_io_avail(Point_type_equate type, uint8_t start, uint8_t end)
+{
+	Str_points_ptr first;
+	Str_points_ptr last;
+	size_t n;
+	if(start > end)
+		return 0;
+	n = (size_t)(end - start);
+	first = put_io_buf(type, start);
+	last = put_io_buf(type, end);
+	if(type == IN)
+	{
+#if !NEW_IO
+		if(end >= MAX_INS) return 0;
+#endif
+		if(first.pin == NULL || last.pin != first.pin + n) return 0;
+		return (n + 1) * sizeof(Str_in_point);
+	}
+	if(type == OUT)
+	{
+#if !NEW_IO
+		if(end >= MAX_OUTS) return 0;
+#endif
+		if(first.pout == NULL || last.pout != first.pout + n) return 0;
+		return (n + 1) * sizeof(Str_out_point);
+	}
+#if !NEW_IO
+	if(end >= MAX_VARS) return 0;
+#endif
+	if(first.pvar == NULL || last.pvar != first.pvar + n) return 0;
+	return (n + 1) * sizeof(Str_variable_point);
 }
 
 
@@ -1297,6 +1354,170 @@ int Send_Ptransfer_to_Sub(U8_T *p, U16_T length,U8_T port)
 
 #endif
 
+/* Private-transfer sessions.
+   When the username feature is enabled (en_username == 2), writes and reads of
+   the account or mailbox tables require a session token obtained with
+   PT_LOGIN_COMMAND. The token is appended to the request octet string directly
+   after total_length bytes and is only valid from the address that logged in.
+   Password fields are never returned. */
+#define PT_LOGIN_COMMAND      44
+#define PT_TOKEN_LEN          8
+#define PT_MAX_SESSIONS       4
+#define PT_LOGIN_NAME_LEN     16
+#define PT_LOGIN_PASSWORD_LEN 9
+
+typedef struct
+{
+	uint8_t valid;
+	uint8_t access_level;
+	uint8_t token[PT_TOKEN_LEN];
+	BACNET_ADDRESS addr;
+} Str_pt_session;
+
+static Str_pt_session pt_sessions[PT_MAX_SESSIONS];
+static uint8_t pt_next_session;
+
+#ifdef ESP_PLATFORM
+uint32_t esp_random(void);
+#define pt_random32() esp_random()
+#else
+#define pt_random32() ((uint32_t)rand())
+#endif
+
+static uint8_t pt_username_enabled(void)
+{
+	return (Modbus.en_username == 2) || (Setting_Info.reg.en_username == 2);
+}
+
+static uint8_t pt_equal_ct(const uint8_t *a, const uint8_t *b, uint16_t n)
+{
+	uint8_t diff = 0;
+	uint16_t i;
+	for(i = 0; i < n; i++)
+		diff |= (uint8_t)(a[i] ^ b[i]);
+	return diff == 0;
+}
+
+static uint8_t pt_same_address(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b)
+{
+	if(a == NULL || b == NULL)
+		return 0;
+	if(a->mac_len != b->mac_len || a->net != b->net || a->len != b->len)
+		return 0;
+	if(a->mac_len > MAX_MAC_LEN || a->len > MAX_MAC_LEN)
+		return 0;
+	if(memcmp(a->mac, b->mac, a->mac_len) != 0)
+		return 0;
+	if(memcmp(a->adr, b->adr, a->len) != 0)
+		return 0;
+	return 1;
+}
+
+static uint8_t pt_command_needs_session(uint8_t command)
+{
+	if(command > 100)
+		return 1;
+	return (command == READUSER_T3000) || (command == READ_EMAIL_ALARM);
+}
+
+static uint8_t pt_session_valid(BACNET_ADDRESS *src, const BACNET_OCTET_STRING *cs, uint16_t total_length)
+{
+	uint8_t i;
+	const uint8_t *token;
+
+	if(src == NULL || cs == NULL)
+		return 0;
+	if(total_length > MAX_APDU || (size_t)cs->length < (size_t)total_length + PT_TOKEN_LEN)
+		return 0;
+	token = &cs->value[total_length];
+	for(i = 0; i < PT_MAX_SESSIONS; i++)
+	{
+		if(pt_sessions[i].valid && pt_same_address(&pt_sessions[i].addr, src)
+			&& pt_equal_ct(pt_sessions[i].token, token, PT_TOKEN_LEN))
+			return 1;
+	}
+	return 0;
+}
+
+/* Returns the account's access level, or 0xffff if the credentials do not match. */
+static uint16_t pt_login(BACNET_ADDRESS *src, const uint8_t *name, const uint8_t *password, uint8_t *token_out)
+{
+	uint8_t i;
+	uint8_t match = MAX_PASSW;
+	Str_pt_session *s;
+	uint32_t r;
+
+	if(src == NULL)
+		return 0xffff;
+	for(i = 0; i < MAX_PASSW; i++)
+	{
+		if(passwords[i].name[0] == 0)
+			continue;
+		if(strncmp((const char *)passwords[i].name, (const char *)name, PT_LOGIN_NAME_LEN) != 0)
+			continue;
+		if(passwords[i].password[0] == 0)
+			continue;
+		if(pt_equal_ct((const uint8_t *)passwords[i].password, password, PT_LOGIN_PASSWORD_LEN))
+		{
+			match = i;
+			break;
+		}
+	}
+	if(match >= MAX_PASSW)
+		return 0xffff;
+
+	for(i = 0; i < PT_MAX_SESSIONS; i++)
+	{
+		if(pt_sessions[i].valid && pt_same_address(&pt_sessions[i].addr, src))
+			break;
+	}
+	if(i >= PT_MAX_SESSIONS)
+	{
+		i = pt_next_session;
+		pt_next_session = (uint8_t)((pt_next_session + 1) % PT_MAX_SESSIONS);
+	}
+	s = &pt_sessions[i];
+	memset(s, 0, sizeof(*s));
+	memcpy(&s->addr, src, sizeof(BACNET_ADDRESS));
+	for(i = 0; i < PT_TOKEN_LEN; i += 4)
+	{
+		r = pt_random32();
+		memcpy(&s->token[i], &r, 4);
+	}
+	s->access_level = (uint8_t)passwords[match].access_level;
+	s->valid = 1;
+	memcpy(token_out, s->token, PT_TOKEN_LEN);
+	return s->access_level;
+}
+
+/* Zero every password byte in a copy of passwords[] (from record `first`)
+   or of Email_Setting, whatever the requested entity size. */
+static void pt_mask_secrets(uint8_t command, uint8_t first, uint8_t *dst, uint16_t len)
+{
+	uint16_t i;
+	size_t off;
+
+	if(command == READUSER_T3000)
+	{
+		for(i = 0; i < len; i++)
+		{
+			off = ((size_t)first * sizeof(Password_point) + i) % sizeof(Password_point);
+			if(off >= offsetof(Password_point, password)
+				&& off < offsetof(Password_point, password) + sizeof(((Password_point *)0)->password))
+				dst[i] = 0;
+		}
+	}
+	else if(command == READ_EMAIL_ALARM)
+	{
+		for(i = 0; i < len; i++)
+		{
+			off = (size_t)((uint8_t *)&Email_Setting.reg.password[0] - (uint8_t *)&Email_Setting);
+			if(i >= off && i < off + sizeof(Email_Setting.reg.password))
+				dst[i] = 0;
+		}
+	}
+}
+
 void handler_private_transfer( 	
 	uint8_t * apdu,
   unsigned apdu_len,
@@ -1307,9 +1528,10 @@ void handler_private_transfer(
     BACNET_APPLICATION_DATA_VALUE rec_data_value = { 0 };
     BACNET_PRIVATE_TRANSFER_DATA private_data = { 0 };
     BACNET_PRIVATE_TRANSFER_DATA rec_data = { 0 };
-		Str_user_data_header	private_header;	
+		Str_user_data_header	private_header = { 0 };	
 		BACNET_OCTET_STRING Temp_CS;	
 		uint8_t* ptr = NULL;
+		size_t dst_avail = 0;
 		uint8_t test_value[MAX_APDU] = { 0 };
 		int len = 0;
 		int private_data_len = 0;
@@ -1333,6 +1555,7 @@ void handler_private_transfer(
 	 uint32_t len_value_type;
 //   decode ptransfer
 		delay_write_setting = 0;
+		Temp_CS.length = 0;
 		
 		if(protocal < 0xa0)  // mstp or bip
 		{
@@ -1346,19 +1569,28 @@ void handler_private_transfer(
 					&tag_number, &len_value_type);
 			iLen += tag_len;
 
-			if(tag_number == BACNET_APPLICATION_TAG_OCTET_STRING)
-			{
-				decode_octet_string(&rec_data.serviceParameters[iLen], len_value_type,&Temp_CS);
-			}
+			if(tag_number != BACNET_APPLICATION_TAG_OCTET_STRING ||
+				len_value_type > (uint32_t)(rec_data.serviceParametersLen - iLen) ||
+				decode_octet_string(&rec_data.serviceParameters[iLen], len_value_type,&Temp_CS) != (int)len_value_type)
+				return;
 			private_data.vendorID =  rec_data.vendorID;
 			private_data.serviceNumber = rec_data.serviceNumber;
 		}
 		else  // TEMCO modbus private
 		{	
-			if((apdu[7] + apdu[8] * 256) > (MAX_APDU - 6)) 
-				return;			
-			
-			memcpy(&Temp_CS.value[0],&apdu[7],apdu[7] + apdu[8] * 256);				
+			unsigned private_len;
+
+			// apdu_len is the number of bytes received; the body starts at byte 7
+			if(apdu_len < 9)
+				return;
+			private_len = apdu[7] + apdu[8] * 256;
+			if(private_len < USER_DATA_HEADER_LEN
+				|| private_len > apdu_len - 7
+				|| private_len > MAX_OCTET_STRING_BYTES)
+				return;
+
+			memcpy(&Temp_CS.value[0],&apdu[7],private_len);
+			Temp_CS.length = private_len;
 			
 		}
 
@@ -1401,7 +1633,48 @@ void handler_private_transfer(
 			}
 			header_len = USER_DATA_HEADER_LEN;			
 		}
-	
+
+	if(command == PT_LOGIN_COMMAND)
+	{
+		uint16_t level;
+		uint8_t token[PT_TOKEN_LEN];
+
+		if(protocal >= 0xa0 || private_header.total_length != USER_DATA_HEADER_LEN + PT_LOGIN_NAME_LEN + PT_LOGIN_PASSWORD_LEN
+			|| Temp_CS.length < private_header.total_length)
+			return;
+		level = pt_login(src, &Temp_CS.value[USER_DATA_HEADER_LEN],
+			&Temp_CS.value[USER_DATA_HEADER_LEN + PT_LOGIN_NAME_LEN], token);
+		memset(Temp_CS.value, 0, sizeof(Temp_CS.value));
+		if(level == 0xffff)
+			return;
+		transfer_len = 1 + PT_TOKEN_LEN;
+		header_len = USER_DATA_HEADER_LEN;
+		memset(temp, 0, sizeof(temp));
+		temp[0] = (uint8_t)transfer_len;
+		temp[1] = (uint8_t)(transfer_len >> 8);
+		temp[2] = PT_LOGIN_COMMAND;
+		temp[5] = (uint8_t)transfer_len;
+		temp[header_len] = (uint8_t)level;
+		memcpy(&temp[header_len + 1], token, PT_TOKEN_LEN);
+		memset(token, 0, sizeof(token));
+		status = bacapp_parse_application_data(BACNET_APPLICATION_TAG_OCTET_STRING, (char *)temp, &data_value);
+		if(status == true)
+		{
+			memset(temp, 0, MAX_APDU);
+			private_data_len = bacapp_encode_application_data(&temp[0], &data_value);
+			private_data.serviceParameters = &temp[0];
+			private_data.serviceParametersLen = private_data_len;
+			len = uptransfer_encode_apdu(&apdu[0], &private_data);
+			Send_UnconfirmedPrivateTransfer(src, &private_data, protocal);
+		}
+		return;
+	}
+
+	if(pt_username_enabled() && pt_command_needs_session(command))
+	{
+		if(protocal >= 0xa0 || !pt_session_valid(src, &Temp_CS, private_header.total_length))
+			return;
+	}
 
 	if(command > 100)   // write command
 	{
@@ -1430,113 +1703,124 @@ void handler_private_transfer(
 			switch(command)
 			{
 				case WRITE_BACNET_TO_MDOBUS:
-					ptr = (uint8_t *)(&bacnet_to_modbus);				
+					PT_BIND_WHOLE(bacnet_to_modbus);
 					break;
 				case WRITEINPUT_T3000:
-					sptr = put_io_buf(IN,private_header.point_start_instance);
-					ptr =  (uint8_t *)sptr.pin;
-					break;	
+					dst_avail = pt_io_avail(IN,private_header.point_start_instance,private_header.point_end_instance);
+					if(dst_avail > 0)
+					{
+						sptr = put_io_buf(IN,private_header.point_start_instance);
+						ptr =  (uint8_t *)sptr.pin;
+					}
+					break;
 				case WRITEOUTPUT_T3000:
-					sptr = put_io_buf(OUT,private_header.point_start_instance);
-					ptr =  (uint8_t *)sptr.pout;
+					dst_avail = pt_io_avail(OUT,private_header.point_start_instance,private_header.point_end_instance);
+					if(dst_avail > 0)
+					{
+						sptr = put_io_buf(OUT,private_header.point_start_instance);
+						ptr =  (uint8_t *)sptr.pout;
+					}
 					break;
 				case WRITEVARIABLE_T3000:        /* write variables  */
-					sptr = put_io_buf(VAR,private_header.point_start_instance);
-					ptr =  (uint8_t *)sptr.pvar;
+					dst_avail = pt_io_avail(VAR,private_header.point_start_instance,private_header.point_end_instance);
+					if(dst_avail > 0)
+					{
+						sptr = put_io_buf(VAR,private_header.point_start_instance);
+						ptr =  (uint8_t *)sptr.pvar;
+					}
 					break;
-			 	case WRITEWEEKLYROUTINE_T3000:         /* write weekly routines*/
+				case WRITEWEEKLYROUTINE_T3000:
 					if(private_header.point_end_instance <= MAX_WR)
-					ptr = (uint8_t *)(&weekly_routines[private_header.point_start_instance]);
-					//check_weekly_routines();
+					PT_BIND_ELEM(weekly_routines, private_header.point_start_instance);
 					break;
-			 	case WRITEANNUALROUTINE_T3000:         /* write annual routines*/
+				case WRITEANNUALROUTINE_T3000:
 					if(private_header.point_end_instance <= MAX_AR)
-					ptr = (uint8_t *)(&annual_routines[private_header.point_start_instance]);
-					//check_annual_routines();
+					PT_BIND_ELEM(annual_routines, private_header.point_start_instance);
 					break;
-			 	case WRITEPROGRAM_T3000:
+				case WRITEPROGRAM_T3000:
 					if(private_header.point_end_instance <= MAX_PRGS)
-					ptr = (uint8_t *)(&programs[private_header.point_start_instance]);
-					break;	
+					PT_BIND_ELEM(programs, private_header.point_start_instance);
+					break;
 				case WRITEPROGRAMCODE_T3000:
-					if(private_header.point_end_instance <= MAX_PRGS)
-					ptr = (uint8_t *)(&prg_code[private_header.point_start_instance][CODE_ELEMENT * packet_index]);
+					if(private_header.point_end_instance <= MAX_PRGS && private_header.point_start_instance < MAX_PRGS &&
+						(size_t)CODE_ELEMENT * packet_index < sizeof(prg_code[0]))
+					{
+						ptr = (uint8_t *)(&prg_code[private_header.point_start_instance][CODE_ELEMENT * packet_index]);
+						dst_avail = sizeof(prg_code[0]) - (size_t)CODE_ELEMENT * packet_index;
+					}
 					break;
 				case WRITETIMESCHEDULE_T3000:
 					if(private_header.point_end_instance <= MAX_WR)
-					ptr = (uint8_t *)(wr_times[private_header.point_start_instance]);
+					PT_BIND_ELEM(wr_times, private_header.point_start_instance);
 					break;
-				case WRITE_SCHEDULE_FLAG: 
+				case WRITE_SCHEDULE_FLAG:
 					if(private_header.point_end_instance <= MAX_WR)
-					ptr = (uint8_t *)(wr_time_on_off[private_header.point_start_instance]);
+					PT_BIND_ELEM(wr_time_on_off, private_header.point_start_instance);
 					break;
 				case WRITEANNUALSCHEDULE_T3000:
 					if(private_header.point_end_instance <= MAX_AR)
-					ptr = (uint8_t *)(ar_dates[private_header.point_start_instance]);
+					PT_BIND_ELEM(ar_dates, private_header.point_start_instance);
 					break;
 				case WRITETIME_COMMAND:
-					ptr = (uint8_t *)(Rtc2.all);
+					PT_BIND_WHOLE(Rtc2);
 					break;
 				case WRITECONTROLLER_T3000:
 					if(private_header.point_end_instance <= MAX_CONS)
-					ptr = (uint8_t *)&controllers[private_header.point_start_instance];
+					PT_BIND_ELEM(controllers, private_header.point_start_instance);
 					break;
-
-				case WRITEMONITOR_T3000 :
+				case WRITEMONITOR_T3000:
 					if(private_header.point_end_instance <= MAX_MONITORS)
-					ptr = (uint8_t *)&monitors[private_header.point_start_instance];
+					PT_BIND_ELEM(monitors, private_header.point_start_instance);
 					break;
-			 	case WRITESCREEN_T3000  :   //CONTROL_GROUP
+				case WRITESCREEN_T3000:
 					if(private_header.point_end_instance <= MAX_GRPS)
-					ptr = (uint8_t *)&control_groups[private_header.point_start_instance];
+					PT_BIND_ELEM(control_groups, private_header.point_start_instance);
 					break;
 				case WRITEGROUPELEMENTS_T3000:
 					if(private_header.point_end_instance <= MAX_ELEMENTS)
-					ptr = (uint8_t *)(&group_data_new.old_item[private_header.point_start_instance]);
+					PT_BIND_ELEM(group_data_new.old_item, private_header.point_start_instance);
 					break;
 				case WRITE_JSON_SCREEN:
 					if(private_header.point_end_instance <= MAX_GRPS)
-					ptr = (uint8_t *)(&group_data_new.new_item.screen[private_header.point_start_instance]);
+					PT_BIND_ELEM(group_data_new.new_item.screen, private_header.point_start_instance);
 					break;
 				case WRITE_JSON_ITEM:
 					if(private_header.point_end_instance <= MAX_ELEMENTS_NEW)
-					ptr = (uint8_t *)(&group_data_new.new_item.item[private_header.point_start_instance]);
+					PT_BIND_ELEM(group_data_new.new_item.item, private_header.point_start_instance);
 					break;
 				case WRITEREMOTEPOINT:
 					if(private_header.point_end_instance <= MAXREMOTEPOINTS)
-					ptr = (uint8_t *)(&remote_points_list[private_header.point_start_instance]);
+					PT_BIND_ELEM(remote_points_list, private_header.point_start_instance);
 					break;
 				case WRITE_SETTING:	
-					ptr = (uint8_t *)(&Setting_Info.all[0]);
+					PT_BIND_WHOLE(Setting_Info);
 					break;
 				case WRITEALARM_T3000:
 					if(private_header.point_end_instance <= MAX_ALARMS)
-					ptr = (uint8_t *)&alarms[private_header.point_start_instance];
+					PT_BIND_ELEM(alarms, private_header.point_start_instance);
 			    	break;
 				case WRITEUNIT_T3000:
 					if(private_header.point_end_instance <= MAX_DIG_UNIT)
-					ptr = (uint8_t *)&digi_units[private_header.point_start_instance];
+					PT_BIND_ELEM(digi_units, private_header.point_start_instance);
 			    	break;
 				case WRITETABLE_T3000:
-					//if(private_header.point_end_instance <= MAX_DIG_UNIT)
-					ptr = (uint8_t *)&custom_tab[private_header.point_start_instance];
+					PT_BIND_ELEM(custom_tab, private_header.point_start_instance);
 			    	break;
 				case WRITEUSER_T3000:
 					if(private_header.point_end_instance <= MAX_PASSW)
-					ptr = (uint8_t *)&passwords[private_header.point_start_instance];
+					PT_BIND_ELEM(passwords, private_header.point_start_instance);
 			    	break;
 				case WRITE_MISC:
-					ptr = (uint8_t *)(MISC_Info.all);	
+					PT_BIND_WHOLE(MISC_Info);
 					break;
 				case WRITE_SPECIAL_COMMAND:
-					ptr = (uint8_t *)(Write_Special.all);	
+					PT_BIND_WHOLE(Write_Special);
 					break;
 				case WRITEVARUNIT_T3000:
-					ptr = (uint8_t *)(var_unit);				
+					PT_BIND_WHOLE(var_unit);
 					break;
-				case WRITEEXT_IO_T3000:					
-					ptr = (uint8_t *)(extio_points);	
-				// update database
+				case WRITEEXT_IO_T3000:
+					PT_BIND_WHOLE(extio_points);
 					break;
 			
 				case CLEAR_MONITOR:
@@ -1559,20 +1843,28 @@ void handler_private_transfer(
 					break;
 
 				case WRITE_MSV_COMMAND:					
-					ptr = (uint8_t *)&msv_data[private_header.point_start_instance];
+					PT_BIND_ELEM(msv_data, private_header.point_start_instance);
 					break;	
 
 				case WRITE_EMAIL_ALARM:
-					ptr = (uint8_t *)&Email_Setting;	
+					PT_BIND_WHOLE(Email_Setting);
 				break;
 				case WRITE_PVAR:
 					if(private_header.point_end_instance < MAX_TEMCOVARS)
-						ptr = (uint8_t *)&pvars[private_header.point_start_instance];	
+						PT_BIND_ELEM(pvars, private_header.point_start_instance);
 				break;
 				default:
 					break;	
 					
 			} 
+
+			/* The copy length comes from the request: it must fit both the
+			   received octet string and what is left of the destination. */
+			if(ptr != NULL &&
+				(private_header.total_length < header_len ||
+				 private_header.total_length > Temp_CS.length ||
+				 (size_t)(private_header.total_length - header_len) > dst_avail))
+				ptr = NULL;
 				
 			// write
 			if(ptr != NULL)	
@@ -1590,6 +1882,28 @@ void handler_private_transfer(
 #endif
 				if(private_header.total_length  == private_header.entitysize * (private_header.point_end_instance - private_header.point_start_instance + 1) + header_len)
 				{	// check is length is correct 
+					if(command == WRITEUSER_T3000)
+					{
+						U8_T k;
+						Password_point *in = (Password_point *)&Temp_CS.value[header_len];
+						if(private_header.entitysize != sizeof(Password_point)
+							|| private_header.point_start_instance > private_header.point_end_instance
+							|| private_header.point_end_instance >= MAX_PASSW)
+							return;
+						for(k = 0; k <= private_header.point_end_instance - private_header.point_start_instance; k++)
+						{
+							if(in[k].password[0] == 0)
+								memcpy(in[k].password, passwords[private_header.point_start_instance + k].password, sizeof(in[k].password));
+						}
+					}
+					else if(command == WRITE_EMAIL_ALARM)
+					{
+						Str_Email_point *in = (Str_Email_point *)&Temp_CS.value[header_len];
+						if(private_header.total_length - header_len != sizeof(Str_Email_point))
+							return;
+						if(in->reg.password[0] == 0)
+							memcpy(in->reg.password, Email_Setting.reg.password, sizeof(in->reg.password));
+					}
 					if(command != WRITEOUTPUT_T3000)
 					{
 						memcpy(ptr,&Temp_CS.value[header_len],private_header.total_length - header_len);
@@ -1850,6 +2164,15 @@ void handler_private_transfer(
 	}
 	else  // read
 	{
+		uint8_t *src_base = NULL;
+		uint32_t src_size = 0;
+		uint32_t src_off = 0;
+		bool header_read = false;
+
+#define READ_SOURCE(base, size, off) \
+		do { src_base = (uint8_t *)(base); src_size = (uint32_t)(size); src_off = (uint32_t)(off); } while (0)
+#define READ_ARRAY(arr, idx) \
+		READ_SOURCE((arr), sizeof(arr), (uint32_t)(idx) * sizeof((arr)[0]))
 
 		if( Temp_CS.value[2]  == READMONITORDATA_T3000 || Temp_CS.value[2]  == UPDATEMEMMONITOR_T3000
 			|| command == READPIC_T3000)
@@ -1860,31 +2183,24 @@ void handler_private_transfer(
 			memcpy(&temp[5],Graphi_data->comm_arg.string,12);
 		}
 		else
-		{			
+		{
+			int32_t read_len;
+
 			if(private_header.command == READ_BACNET_TO_MDOBUS)
 			{
-				transfer_len = private_header.entitysize * 2; 
+				read_len = (int32_t)private_header.entitysize * 2;
 			}
 			else
 			{
-				transfer_len = private_header.entitysize * (private_header.point_end_instance - private_header.point_start_instance + 1);
+				read_len = (int32_t)private_header.entitysize *
+					((int32_t)private_header.point_end_instance - (int32_t)private_header.point_start_instance + 1);
 			}
-			
-			if((transfer_len >= 0) && (transfer_len <= 500 ))
-			{
-				temp[1] = (uint8_t)(transfer_len >> 8);
-				temp[0] = (uint8_t)transfer_len;
-				temp[2] = private_header.command;
-				temp[3] = private_header.point_start_instance;
-				temp[4] = private_header.point_end_instance;
-				temp[5] = (uint8_t)private_header.entitysize ; 				
-				temp[6] = (uint8_t)(private_header.entitysize >> 8); 					
-				
-				if(private_header.command == READPROGRAMCODE_T3000 || private_header.command == WRITEPROGRAMCODE_T3000)
-				{
-						temp[6] |= (packet_index << 1);
-				}				
-			}		
+
+			/* Header plus data must fit in temp[] and in one reply APDU. */
+			if((read_len < 0) || (read_len > PRIVATE_READ_MAX_LEN))
+				return;
+			transfer_len = (uint16_t)read_len;
+			header_read = true;
 		}
 		
 		switch(command)
@@ -1892,7 +2208,7 @@ void handler_private_transfer(
 			case READ_BACNET_TO_MDOBUS:
 			// get packet (transfer bacnet to modbus )				
 				Get_Pkt_Bac_to_Modbus(&private_header);
-				ptr = (uint8_t *)(&bacnet_to_modbus[0]);
+				READ_ARRAY(bacnet_to_modbus, 0);
 				break;
 			case READOUTPUT_T3000:				
 				sptr = put_io_buf(OUT,private_header.point_start_instance);
@@ -1908,31 +2224,32 @@ void handler_private_transfer(
 				break;
 			case READWEEKLYROUTINE_T3000:
 				if(private_header.point_end_instance <= MAX_WR)
-				ptr = (uint8_t *)(&weekly_routines[private_header.point_start_instance]);
+				READ_ARRAY(weekly_routines, private_header.point_start_instance);
 				break;
 			case READANNUALROUTINE_T3000:
 				if(private_header.point_end_instance <= MAX_AR)
-				ptr = (uint8_t *)(&annual_routines[private_header.point_start_instance]);
+				READ_ARRAY(annual_routines, private_header.point_start_instance);
 				break;
 			case READPROGRAM_T3000:
 				if(private_header.point_end_instance <= MAX_PRGS)
-				ptr = (uint8_t *)(&programs[private_header.point_start_instance]);
+				READ_ARRAY(programs, private_header.point_start_instance);
 				break;
 			case READPROGRAMCODE_T3000:
 				if(private_header.point_end_instance <= MAX_PRGS)
-				ptr = (uint8_t *)&prg_code[private_header.point_start_instance][CODE_ELEMENT * packet_index];
+				READ_SOURCE(prg_code, sizeof(prg_code),
+					(uint32_t)private_header.point_start_instance * sizeof(prg_code[0]) + (uint32_t)CODE_ELEMENT * packet_index);
 				break;
 			case READTIMESCHEDULE_T3000:   /* read time schedule  */
 				if(private_header.point_end_instance <= MAX_WR)
-				ptr = (uint8_t *)&wr_times[private_header.point_start_instance];
+				READ_ARRAY(wr_times, private_header.point_start_instance);
 				break;
 		 	case READANNUALSCHEDULE_T3000:    /* read annual schedule*/
 				if(private_header.point_end_instance <= MAX_AR)
-				ptr = (uint8_t *)&ar_dates[private_header.point_start_instance];				
+				READ_ARRAY(ar_dates, private_header.point_start_instance);				
 				break;
 			case READ_SCHEDULE_FLAG:
 				if(private_header.point_end_instance <= MAX_WR)
-				ptr = (uint8_t *)&wr_time_on_off[private_header.point_start_instance];	
+				READ_ARRAY(wr_time_on_off, private_header.point_start_instance);	
 				break;
 			case READTIME_COMMAND:
 				// if daylight_saving_time
@@ -1943,13 +2260,13 @@ void handler_private_transfer(
 //					Rtc2.NEW.timestamp = swap_double(get_current_time()) - 86400;
 				Rtc2.NEW.time_zone = timezone;
 				Rtc2.NEW.daylight_saving_time = Daylight_Saving_Time;
-				ptr = (uint8_t *)(Rtc2.all);
+				READ_SOURCE(&Rtc2, sizeof(Rtc2), 0);
 
 				break;			
 			case READCONTROLLER_T3000:
 				if(private_header.point_end_instance <= MAX_CONS)
 				{
-					ptr = (uint8_t *)(&controllers[private_header.point_start_instance]);
+					READ_ARRAY(controllers, private_header.point_start_instance);
 
 					for( j=0; j<MAX_CONS; j++ )
 					{
@@ -1960,28 +2277,28 @@ void handler_private_transfer(
 				break;
 			case READMONITOR_T3000 :
 				if(private_header.point_end_instance <= MAX_MONITORS)
-				ptr = (uint8_t *)(&monitors[private_header.point_start_instance]);				
+				READ_ARRAY(monitors, private_header.point_start_instance);				
 				break;
 	 		case READSCREEN_T3000 :
 				if(private_header.point_end_instance <= MAX_GRPS)
-				ptr = (uint8_t *)(&control_groups[private_header.point_start_instance]);
+				READ_ARRAY(control_groups, private_header.point_start_instance);
 				break;
 			case READGROUPELEMENTS_T3000:
 				if(private_header.point_end_instance <= MAX_ELEMENTS)
-				ptr = (uint8_t *)(&group_data_new.old_item[private_header.point_start_instance]);
+				READ_ARRAY(group_data_new.old_item, private_header.point_start_instance);
 				break;
 				break;
 			case READ_JSON_SCREEN:
 				if(private_header.point_end_instance <= MAX_GRPS)				
-				ptr = (uint8_t *)(&group_data_new.new_item.screen[private_header.point_start_instance]);
+				READ_ARRAY(group_data_new.new_item.screen, private_header.point_start_instance);
 				break;
 			case READ_JSON_ITEM:
 				if(private_header.point_end_instance <= MAX_ELEMENTS_NEW)				
-				ptr = (uint8_t *)(&group_data_new.new_item.item[private_header.point_start_instance]);
+				READ_ARRAY(group_data_new.new_item.item, private_header.point_start_instance);
 				break;
 			case READREMOTEPOINT:
 				if(private_header.point_end_instance <= MAXREMOTEPOINTS)
-				ptr = (uint8_t *)(&points_header[private_header.point_start_instance]);
+				READ_ARRAY(points_header, private_header.point_start_instance);
 				break;	 
 			case READMONITORDATA_T3000:
 			// check whether get correct data, if fail no response
@@ -2006,33 +2323,35 @@ void handler_private_transfer(
 			case GET_PANEL_INFO:   // other commad
 				Sync_Panel_Info();	
 				Panel_Info.reg.protocal = protocal;
-				ptr = (uint8_t *)(Panel_Info.all);	
+				READ_SOURCE(&Panel_Info, sizeof(Panel_Info), 0);	
 				break;
 
 			case READ_SETTING:	
 				Sync_Panel_Info();
-				ptr = (uint8_t *)(Setting_Info.all);
+				READ_SOURCE(&Setting_Info, sizeof(Setting_Info), 0);
 				break;
 			case READVARUNIT_T3000:
-				ptr = (uint8_t *)(var_unit);
+				READ_ARRAY(var_unit, 0);
 				break;
 			case READEXT_IO_T3000:					
-				ptr = (uint8_t *)(extio_points);
+				READ_ARRAY(extio_points, 0);
 				break;
 			case READALARM_T3000:   // 13
 				if(private_header.point_end_instance <= MAX_ALARMS)
-				ptr = (uint8_t *)(&alarms[private_header.point_start_instance]);
+				READ_ARRAY(alarms, private_header.point_start_instance);
 				break;
 			case READUNIT_T3000: // digital customer range
 				if(private_header.point_end_instance <= MAX_DIG_UNIT)
-				ptr = (uint8_t *)(&digi_units[private_header.point_start_instance]);
+				READ_ARRAY(digi_units, private_header.point_start_instance);
 				break;
 			case READTABLE_T3000: // analog customer range
-				ptr = (uint8_t *)(&custom_tab[private_header.point_start_instance]);
+				READ_ARRAY(custom_tab, private_header.point_start_instance);
 				break;
 			case READUSER_T3000:
-				if(private_header.point_end_instance <= MAX_PASSW)
-				ptr = (uint8_t *)(&passwords[private_header.point_start_instance]);
+				if(private_header.point_start_instance <= private_header.point_end_instance
+					&& private_header.point_end_instance < MAX_PASSW
+					&& transfer_len <= (private_header.point_end_instance - private_header.point_start_instance + 1) * sizeof(Password_point))
+				READ_ARRAY(passwords, private_header.point_start_instance);
 				break;
 			
 			case READ_MISC:
@@ -2054,31 +2373,69 @@ void handler_private_transfer(
 						MISC_Info.reg.timeout[i] = (timeout[i]);
 					}	
 				}
-				ptr = (uint8_t *)(MISC_Info.all);
+				READ_SOURCE(&MISC_Info, sizeof(MISC_Info), 0);
 				break;
 			case READ_MSV_COMMAND:	
-				ptr = (uint8_t *)&msv_data[private_header.point_start_instance];	
+				READ_ARRAY(msv_data, private_header.point_start_instance);	
 				break;
 
 			case READ_EMAIL_ALARM:
-				ptr = (uint8_t *)&Email_Setting;	
+				if(transfer_len <= sizeof(Email_Setting))
+				READ_SOURCE(&Email_Setting, sizeof(Email_Setting), 0);	
 				break;
 			case READ_PVAR:		
 				if(private_header.point_end_instance < MAX_TEMCOVARS)			
-					ptr = (uint8_t *)&pvars[private_header.point_start_instance];
+					READ_ARRAY(pvars, private_header.point_start_instance);
 				break;
 			default:
 				break;
 		}
 
+		if(src_base != NULL)
+		{
+			if(src_off < src_size)
+			{
+				ptr = src_base + src_off;
+				if(transfer_len > src_size - src_off)
+					transfer_len = (uint16_t)(src_size - src_off);
+			}
+			else
+			{
+				ptr = NULL;
+				transfer_len = 0;
+			}
+		}
+#undef READ_ARRAY
+#undef READ_SOURCE
+
+		if(header_read)
+		{
+			temp[1] = (uint8_t)(transfer_len >> 8);
+			temp[0] = (uint8_t)transfer_len;
+			temp[2] = private_header.command;
+			temp[3] = private_header.point_start_instance;
+			temp[4] = private_header.point_end_instance;
+			temp[5] = (uint8_t)private_header.entitysize ;
+			temp[6] = (uint8_t)(private_header.entitysize >> 8);
+
+			if(private_header.command == READPROGRAMCODE_T3000 || private_header.command == WRITEPROGRAMCODE_T3000)
+			{
+					temp[6] |= (packet_index << 1);
+			}
+		}
+
 		if(ptr != NULL)	
 		{
 			if(protocal < 0xa0)  // mstp or bip
+			{
 				memcpy(&temp[header_len],ptr,transfer_len);
+				pt_mask_secrets(command, private_header.point_start_instance, &temp[header_len], transfer_len);
+			}
 			else
 			{
 				memcpy(&temp,&apdu[0],14);
 				memcpy(&temp[14],ptr,transfer_len);
+				pt_mask_secrets(command, private_header.point_start_instance, &temp[14], transfer_len);
 			}
 
 		}

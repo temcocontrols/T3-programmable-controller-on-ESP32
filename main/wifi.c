@@ -60,16 +60,6 @@ void debug_info(char *string)
 #endif
 }
 
-void init_ssid_info()
-{
-	memset(SSID_Info.name,0,64);
-	memset(SSID_Info.password,0,32);
-	memcpy(SSID_Info.name, "TP-LINK_wuxian", strlen("TP-LINK_wuxian"));
-	memcpy(SSID_Info.password, "87654321", strlen("87654321"));
-	//memcpy(SSID_Info.name, "TEMCO_TEST_2.4G", strlen("TEMCO_TEST_2.4G"));
-	//memcpy(SSID_Info.password, "Travel321", strlen("Travel321"));
-}
-
 //#define WIFI_RETRY_NEED_INITIAL_COUNT  20
 unsigned char wifi_retry_count = 0;
 //unsigned char wifi_task_running = 1;
@@ -378,10 +368,6 @@ void wifi_init_sta(void)
     {
         memcpy(wifi_config.sta.ssid, SSID_Info.name, 32);
         memcpy(wifi_config.sta.password, SSID_Info.password, 32);
-    }
-    else
-    {
-        init_ssid_info();
     }
 
     esp_wifi_set_mode(WIFI_MODE_STA);
