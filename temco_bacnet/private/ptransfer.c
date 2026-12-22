@@ -35,6 +35,8 @@
 
 
 #include <stdint.h>
+#include <stddef.h>
+#include <string.h>
 
 
 // for temoc private application
@@ -1352,6 +1354,170 @@ int Send_Ptransfer_to_Sub(U8_T *p, U16_T length,U8_T port)
 
 #endif
 
+/* Private-transfer sessions.
+   When the username feature is enabled (en_username == 2), writes and reads of
+   the account or mailbox tables require a session token obtained with
+   PT_LOGIN_COMMAND. The token is appended to the request octet string directly
+   after total_length bytes and is only valid from the address that logged in.
+   Password fields are never returned. */
+#define PT_LOGIN_COMMAND      44
+#define PT_TOKEN_LEN          8
+#define PT_MAX_SESSIONS       4
+#define PT_LOGIN_NAME_LEN     16
+#define PT_LOGIN_PASSWORD_LEN 9
+
+typedef struct
+{
+	uint8_t valid;
+	uint8_t access_level;
+	uint8_t token[PT_TOKEN_LEN];
+	BACNET_ADDRESS addr;
+} Str_pt_session;
+
+static Str_pt_session pt_sessions[PT_MAX_SESSIONS];
+static uint8_t pt_next_session;
+
+#ifdef ESP_PLATFORM
+uint32_t esp_random(void);
+#define pt_random32() esp_random()
+#else
+#define pt_random32() ((uint32_t)rand())
+#endif
+
+static uint8_t pt_username_enabled(void)
+{
+	return (Modbus.en_username == 2) || (Setting_Info.reg.en_username == 2);
+}
+
+static uint8_t pt_equal_ct(const uint8_t *a, const uint8_t *b, uint16_t n)
+{
+	uint8_t diff = 0;
+	uint16_t i;
+	for(i = 0; i < n; i++)
+		diff |= (uint8_t)(a[i] ^ b[i]);
+	return diff == 0;
+}
+
+static uint8_t pt_same_address(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b)
+{
+	if(a == NULL || b == NULL)
+		return 0;
+	if(a->mac_len != b->mac_len || a->net != b->net || a->len != b->len)
+		return 0;
+	if(a->mac_len > MAX_MAC_LEN || a->len > MAX_MAC_LEN)
+		return 0;
+	if(memcmp(a->mac, b->mac, a->mac_len) != 0)
+		return 0;
+	if(memcmp(a->adr, b->adr, a->len) != 0)
+		return 0;
+	return 1;
+}
+
+static uint8_t pt_command_needs_session(uint8_t command)
+{
+	if(command > 100)
+		return 1;
+	return (command == READUSER_T3000) || (command == READ_EMAIL_ALARM);
+}
+
+static uint8_t pt_session_valid(BACNET_ADDRESS *src, const BACNET_OCTET_STRING *cs, uint16_t total_length)
+{
+	uint8_t i;
+	const uint8_t *token;
+
+	if(src == NULL || cs == NULL)
+		return 0;
+	if(total_length > MAX_APDU || (size_t)cs->length < (size_t)total_length + PT_TOKEN_LEN)
+		return 0;
+	token = &cs->value[total_length];
+	for(i = 0; i < PT_MAX_SESSIONS; i++)
+	{
+		if(pt_sessions[i].valid && pt_same_address(&pt_sessions[i].addr, src)
+			&& pt_equal_ct(pt_sessions[i].token, token, PT_TOKEN_LEN))
+			return 1;
+	}
+	return 0;
+}
+
+/* Returns the account's access level, or 0xffff if the credentials do not match. */
+static uint16_t pt_login(BACNET_ADDRESS *src, const uint8_t *name, const uint8_t *password, uint8_t *token_out)
+{
+	uint8_t i;
+	uint8_t match = MAX_PASSW;
+	Str_pt_session *s;
+	uint32_t r;
+
+	if(src == NULL)
+		return 0xffff;
+	for(i = 0; i < MAX_PASSW; i++)
+	{
+		if(passwords[i].name[0] == 0)
+			continue;
+		if(strncmp((const char *)passwords[i].name, (const char *)name, PT_LOGIN_NAME_LEN) != 0)
+			continue;
+		if(passwords[i].password[0] == 0)
+			continue;
+		if(pt_equal_ct((const uint8_t *)passwords[i].password, password, PT_LOGIN_PASSWORD_LEN))
+		{
+			match = i;
+			break;
+		}
+	}
+	if(match >= MAX_PASSW)
+		return 0xffff;
+
+	for(i = 0; i < PT_MAX_SESSIONS; i++)
+	{
+		if(pt_sessions[i].valid && pt_same_address(&pt_sessions[i].addr, src))
+			break;
+	}
+	if(i >= PT_MAX_SESSIONS)
+	{
+		i = pt_next_session;
+		pt_next_session = (uint8_t)((pt_next_session + 1) % PT_MAX_SESSIONS);
+	}
+	s = &pt_sessions[i];
+	memset(s, 0, sizeof(*s));
+	memcpy(&s->addr, src, sizeof(BACNET_ADDRESS));
+	for(i = 0; i < PT_TOKEN_LEN; i += 4)
+	{
+		r = pt_random32();
+		memcpy(&s->token[i], &r, 4);
+	}
+	s->access_level = (uint8_t)passwords[match].access_level;
+	s->valid = 1;
+	memcpy(token_out, s->token, PT_TOKEN_LEN);
+	return s->access_level;
+}
+
+/* Zero every password byte in a copy of passwords[] (from record `first`)
+   or of Email_Setting, whatever the requested entity size. */
+static void pt_mask_secrets(uint8_t command, uint8_t first, uint8_t *dst, uint16_t len)
+{
+	uint16_t i;
+	size_t off;
+
+	if(command == READUSER_T3000)
+	{
+		for(i = 0; i < len; i++)
+		{
+			off = ((size_t)first * sizeof(Password_point) + i) % sizeof(Password_point);
+			if(off >= offsetof(Password_point, password)
+				&& off < offsetof(Password_point, password) + sizeof(((Password_point *)0)->password))
+				dst[i] = 0;
+		}
+	}
+	else if(command == READ_EMAIL_ALARM)
+	{
+		for(i = 0; i < len; i++)
+		{
+			off = (size_t)((uint8_t *)&Email_Setting.reg.password[0] - (uint8_t *)&Email_Setting);
+			if(i >= off && i < off + sizeof(Email_Setting.reg.password))
+				dst[i] = 0;
+		}
+	}
+}
+
 void handler_private_transfer( 	
 	uint8_t * apdu,
   unsigned apdu_len,
@@ -1362,7 +1528,7 @@ void handler_private_transfer(
     BACNET_APPLICATION_DATA_VALUE rec_data_value = { 0 };
     BACNET_PRIVATE_TRANSFER_DATA private_data = { 0 };
     BACNET_PRIVATE_TRANSFER_DATA rec_data = { 0 };
-		Str_user_data_header	private_header;	
+		Str_user_data_header	private_header = { 0 };	
 		BACNET_OCTET_STRING Temp_CS;	
 		uint8_t* ptr = NULL;
 		size_t dst_avail = 0;
@@ -1467,7 +1633,48 @@ void handler_private_transfer(
 			}
 			header_len = USER_DATA_HEADER_LEN;			
 		}
-	
+
+	if(command == PT_LOGIN_COMMAND)
+	{
+		uint16_t level;
+		uint8_t token[PT_TOKEN_LEN];
+
+		if(protocal >= 0xa0 || private_header.total_length != USER_DATA_HEADER_LEN + PT_LOGIN_NAME_LEN + PT_LOGIN_PASSWORD_LEN
+			|| Temp_CS.length < private_header.total_length)
+			return;
+		level = pt_login(src, &Temp_CS.value[USER_DATA_HEADER_LEN],
+			&Temp_CS.value[USER_DATA_HEADER_LEN + PT_LOGIN_NAME_LEN], token);
+		memset(Temp_CS.value, 0, sizeof(Temp_CS.value));
+		if(level == 0xffff)
+			return;
+		transfer_len = 1 + PT_TOKEN_LEN;
+		header_len = USER_DATA_HEADER_LEN;
+		memset(temp, 0, sizeof(temp));
+		temp[0] = (uint8_t)transfer_len;
+		temp[1] = (uint8_t)(transfer_len >> 8);
+		temp[2] = PT_LOGIN_COMMAND;
+		temp[5] = (uint8_t)transfer_len;
+		temp[header_len] = (uint8_t)level;
+		memcpy(&temp[header_len + 1], token, PT_TOKEN_LEN);
+		memset(token, 0, sizeof(token));
+		status = bacapp_parse_application_data(BACNET_APPLICATION_TAG_OCTET_STRING, (char *)temp, &data_value);
+		if(status == true)
+		{
+			memset(temp, 0, MAX_APDU);
+			private_data_len = bacapp_encode_application_data(&temp[0], &data_value);
+			private_data.serviceParameters = &temp[0];
+			private_data.serviceParametersLen = private_data_len;
+			len = uptransfer_encode_apdu(&apdu[0], &private_data);
+			Send_UnconfirmedPrivateTransfer(src, &private_data, protocal);
+		}
+		return;
+	}
+
+	if(pt_username_enabled() && pt_command_needs_session(command))
+	{
+		if(protocal >= 0xa0 || !pt_session_valid(src, &Temp_CS, private_header.total_length))
+			return;
+	}
 
 	if(command > 100)   // write command
 	{
@@ -1675,6 +1882,28 @@ void handler_private_transfer(
 #endif
 				if(private_header.total_length  == private_header.entitysize * (private_header.point_end_instance - private_header.point_start_instance + 1) + header_len)
 				{	// check is length is correct 
+					if(command == WRITEUSER_T3000)
+					{
+						U8_T k;
+						Password_point *in = (Password_point *)&Temp_CS.value[header_len];
+						if(private_header.entitysize != sizeof(Password_point)
+							|| private_header.point_start_instance > private_header.point_end_instance
+							|| private_header.point_end_instance >= MAX_PASSW)
+							return;
+						for(k = 0; k <= private_header.point_end_instance - private_header.point_start_instance; k++)
+						{
+							if(in[k].password[0] == 0)
+								memcpy(in[k].password, passwords[private_header.point_start_instance + k].password, sizeof(in[k].password));
+						}
+					}
+					else if(command == WRITE_EMAIL_ALARM)
+					{
+						Str_Email_point *in = (Str_Email_point *)&Temp_CS.value[header_len];
+						if(private_header.total_length - header_len != sizeof(Str_Email_point))
+							return;
+						if(in->reg.password[0] == 0)
+							memcpy(in->reg.password, Email_Setting.reg.password, sizeof(in->reg.password));
+					}
 					if(command != WRITEOUTPUT_T3000)
 					{
 						memcpy(ptr,&Temp_CS.value[header_len],private_header.total_length - header_len);
@@ -2119,7 +2348,9 @@ void handler_private_transfer(
 				READ_ARRAY(custom_tab, private_header.point_start_instance);
 				break;
 			case READUSER_T3000:
-				if(private_header.point_end_instance <= MAX_PASSW)
+				if(private_header.point_start_instance <= private_header.point_end_instance
+					&& private_header.point_end_instance < MAX_PASSW
+					&& transfer_len <= (private_header.point_end_instance - private_header.point_start_instance + 1) * sizeof(Password_point))
 				READ_ARRAY(passwords, private_header.point_start_instance);
 				break;
 			
@@ -2149,6 +2380,7 @@ void handler_private_transfer(
 				break;
 
 			case READ_EMAIL_ALARM:
+				if(transfer_len <= sizeof(Email_Setting))
 				READ_SOURCE(&Email_Setting, sizeof(Email_Setting), 0);	
 				break;
 			case READ_PVAR:		
@@ -2195,11 +2427,15 @@ void handler_private_transfer(
 		if(ptr != NULL)	
 		{
 			if(protocal < 0xa0)  // mstp or bip
+			{
 				memcpy(&temp[header_len],ptr,transfer_len);
+				pt_mask_secrets(command, private_header.point_start_instance, &temp[header_len], transfer_len);
+			}
 			else
 			{
 				memcpy(&temp,&apdu[0],14);
 				memcpy(&temp[14],ptr,transfer_len);
+				pt_mask_secrets(command, private_header.point_start_instance, &temp[14], transfer_len);
 			}
 
 		}
