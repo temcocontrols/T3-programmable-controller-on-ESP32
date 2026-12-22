@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Tstat11 Web UI</title>
+<style>
+:root{
+  --bg:#0f172a;--panel:#1e293b;--border:#334155;--text:#f1f5f9;--muted:#94a3b8;
+  --accent:#38bdf8;--ok:#4ade80;--warn:#facc15;--err:#f87171;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);display:flex;min-height:100vh}
+nav{width:210px;background:var(--panel);border-right:1px solid var(--border);padding:16px 12px;display:flex;flex-direction:column;gap:6px;flex-shrink:0}
+nav .brand{font-size:16px;font-weight:700;color:var(--accent);padding:6px 10px 14px;border-bottom:1px solid var(--border);margin-bottom:6px}
+nav button{background:transparent;border:none;color:var(--muted);text-align:left;padding:10px 12px;border-radius:8px;cursor:pointer;font-size:14px;font-weight:500}
+nav button:hover{background:#273449;color:var(--text)}
+nav button.active{background:rgba(56,189,248,.15);color:var(--accent)}
+main{flex:1;padding:20px;overflow:auto;max-width:1200px}
+.page{display:none}
+.page.active{display:block}
+h2{margin:0 0 16px;font-size:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+.card .k{font-size:12px;color:var(--muted);margin-bottom:6px}
+.card .v{font-size:20px;font-weight:700}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--border);border-radius:10px;overflow:hidden;margin-bottom:16px}
+th,td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:left;font-size:13px}
+th{color:var(--muted);font-weight:600;background:#172033}
+.badge{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:600}
+.badge.ok{background:rgba(74,222,128,.15);color:var(--ok)}
+.badge.warn{background:rgba(250,204,21,.15);color:var(--warn)}
+.badge.err{background:rgba(248,113,113,.15);color:var(--err)}
+.btn{background:var(--accent);color:#0f172a;border:none;border-radius:6px;padding:8px 14px;font-weight:600;cursor:pointer;font-size:13px}
+.btn.sec{background:#334155;color:var(--text)}
+label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+input,select{width:100%;max-width:340px;padding:8px 10px;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:6px}
+canvas{width:100%;height:260px;background:var(--panel);border:1px solid var(--border);border-radius:10px;display:block}
+.msg{margin-top:10px;font-size:13px;color:var(--ok)}
+@media(max-width:720px){
+  body{flex-direction:column}
+  nav{width:100%;flex-direction:row;overflow-x:auto;border-right:none;border-bottom:1px solid var(--border);padding:8px}
+  nav .brand{display:none}
+  nav button{white-space:nowrap}
+}
+</style>
+</head>
+<body>
+<nav>
+  <div class="brand">Tstat11 Web UI</div>
+  <button class="active" data-page="dashboard">Dashboard</button>
+  <button data-page="live">Live Data</button>
+  <button data-page="alarms">Alarms</button>
+  <button data-page="history">History</button>
+  <button data-page="config">Config</button>
+</nav>
+<main>
+  <!-- 1. Dashboard -->
+  <section id="page-dashboard" class="page active">
+    <h2>Dashboard</h2>
+    <div class="grid" id="dash-cards"></div>
+    <div class="card">
+      <div class="k">Network Summary</div>
+      <div id="dash-net" style="font-size:13px;line-height:1.8;color:var(--muted)">Loading...</div>
+    </div>
+  </section>
+
+  <!-- 2. Live Data -->
+  <section id="page-live" class="page">
+    <h2>Live Data</h2>
+    <div class="toolbar">
+      <button class="btn" onclick="loadLive()">Refresh</button>
+      <label style="margin:0;display:flex;align-items:center;gap:6px">
+        <input type="checkbox" id="live-auto" checked style="width:auto"> Auto-refresh (3s)
+      </label>
+    </div>
+    <h3>Inputs</h3>
+    <table><thead><tr><th>ID</th><th>Label</th><th>Value</th><th>Unit</th><th>Status</th></tr></thead><tbody id="tb-in"></tbody></table>
+    <h3>Outputs</h3>
+    <table><thead><tr><th>ID</th><th>Label</th><th>Value</th><th>Unit</th><th>Status</th></tr></thead><tbody id="tb-out"></tbody></table>
+    <h3>Variables</h3>
+    <table><thead><tr><th>ID</th><th>Label</th><th>Value</th><th>Unit</th><th>Status</th></tr></thead><tbody id="tb-var"></tbody></table>
+  </section>
+
+  <!-- 3. Alarms -->
+  <section id="page-alarms" class="page">
+    <h2>Alarms</h2>
+    <div class="toolbar">
+      <button class="btn" onclick="loadAlarms()">Refresh</button>
+    </div>
+    <table>
+      <thead><tr><th>ID</th><th>Time</th><th>Severity</th><th>Message</th><th>Action</th></tr></thead>
+      <tbody id="tb-alarms"><tr><td colspan="5" style="color:var(--muted)">No active alarms</td></tr></tbody>
+    </table>
+  </section>
+
+  <!-- 4. History -->
+  <section id="page-history" class="page">
+    <h2>History</h2>
+    <div class="toolbar">
+      <select id="hist-point" style="max-width:180px">
+        <option value="IN1">IN1 - Zone Temp</option>
+      </select>
+      <button class="btn" onclick="loadHistory()">Load Trend</button>
+    </div>
+    <canvas id="hist-chart" width="900" height="260"></canvas>
+  </section>
+
+  <!-- 5. Config -->
+  <section id="page-config" class="page">
+    <h2>Config</h2>
+    <div class="grid">
+      <div class="card">
+        <div class="k">Wi-Fi Setup</div>
+        <button class="btn sec" style="margin-top:6px" onclick="scanWifi()">Scan Wi-Fi</button>
+        <label>Available Networks</label>
+        <select id="wifi-list" onchange="document.getElementById('wifi-ssid').value=this.value">
+          <option value="">-- Select Network --</option>
+        </select>
+        <form onsubmit="saveWifi(event)">
+          <label>SSID</label><input id="wifi-ssid" required>
+          <label>Password</label><input id="wifi-pass" type="password">
+          <button class="btn" style="margin-top:12px" type="submit">Save &amp; Reboot</button>
+        </form>
+        <div class="msg" id="wifi-msg"></div>
+      </div>
+      <div class="card">
+        <div class="k">Device Configuration</div>
+        <form onsubmit="saveConfig(event)">
+          <label>Modbus Address (1-247)</label>
+          <input id="cfg-modbus-id" type="number" min="1" max="247">
+          <label>Ethernet IP</label>
+          <input id="cfg-eth-ip" disabled>
+          <label>Ethernet Subnet</label>
+          <input id="cfg-eth-mask" disabled>
+          <label>Ethernet Gateway</label>
+          <input id="cfg-eth-gw" disabled>
+          <button class="btn" style="margin-top:12px" type="submit">Save Config</button>
+        </form>
+        <div class="msg" id="cfg-msg"></div>
+      </div>
+      <div class="card" style="grid-column:1/-1">
+        <div class="k">WireGuard Configuration</div>
+        <div id="wg-status" style="font-size:13px;color:var(--muted);margin:6px 0 10px">Loading...</div>
+        <form onsubmit="saveWireGuard(event)">
+          <div style="font-size:13px;font-weight:600;margin:4px 0 8px;color:var(--accent)">Connection</div>
+          <label style="display:flex;align-items:center;gap:8px;margin-top:0">
+            <input id="wg-enable" type="checkbox" style="width:auto"> Enable WireGuard
+          </label>
+          <label>Port <span style="color:var(--muted);font-weight:400">— Same as server ListenPort</span></label>
+          <input id="wg-port" type="number" min="1" max="65535" value="51820">
+          <label>VPN IP <span style="color:var(--muted);font-weight:400">— Device tunnel IP</span></label>
+          <input id="wg-local" placeholder="e.g. 10.0.0.6">
+          <label>Endpoint <span style="color:var(--muted);font-weight:400">— Droplet / server public IP</span></label>
+          <input id="wg-peer" placeholder="e.g. 159.89.204.136">
+
+          <div style="font-size:13px;font-weight:600;margin:16px 0 8px;color:var(--accent)">Keys</div>
+          <label>Device private key</label>
+          <div style="display:flex;gap:8px;align-items:center;max-width:100%;flex-wrap:wrap">
+            <input id="wg-priv" style="flex:1;min-width:220px;max-width:100%" autocomplete="off"
+                   placeholder="Stored on the device only">
+            <button class="btn sec" type="button" onclick="generateDeviceKey()">Generate Device Key</button>
+          </div>
+          <div style="font-size:11px;color:var(--muted);margin-top:4px">Stored on the device only. Do not paste into the PC config.</div>
+
+          <label>Device public key</label>
+          <div style="display:flex;gap:8px;align-items:center;max-width:100%;flex-wrap:wrap">
+            <input id="wg-device-pub" style="flex:1;min-width:220px;max-width:100%" readonly
+                   placeholder="Generated with device private key">
+            <button class="btn sec" type="button" onclick="copyDevicePublicKey()">Copy</button>
+          </div>
+          <div style="font-size:11px;color:var(--muted);margin-top:4px">Copy this into the server WireGuard [Peer] PublicKey field.</div>
+
+          <label>Peer public key</label>
+          <input id="wg-peer-pub" placeholder="Droplet / server public key" autocomplete="off"
+                 value="dL9pbo6fjUy9PCJbIMBCcb43KQOZqZcs0C59a7Lb81A=">
+          <div style="font-size:11px;color:var(--muted);margin-top:4px">Paste the public key from the WireGuard server here (not the PC key). Keep capital I in PCJbIMB.</div>
+
+          <label style="display:flex;align-items:center;gap:8px">
+            <input id="wg-use-psk" type="checkbox" style="width:auto" onchange="togglePsk()"> Use pre-shared key (optional)
+          </label>
+          <div style="display:flex;gap:8px;align-items:center;max-width:100%;flex-wrap:wrap">
+            <input id="wg-psk" style="flex:1;min-width:220px;max-width:100%" disabled autocomplete="off">
+            <button class="btn sec" id="wg-psk-btn" type="button" disabled onclick="generatePsk()">Generate PSK</button>
+          </div>
+
+          <button class="btn" style="margin-top:14px" type="submit">Apply</button>
+        </form>
+        <div class="msg" id="wg-msg"></div>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+let currentPage = 'dashboard';
+let liveTimer = null;
+
+document.querySelectorAll('nav button').forEach(btn => {
+  btn.addEventListener('click', () => switchPage(btn.dataset.page));
+});
+
+function switchPage(page) {
+  currentPage = page;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.page === page));
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
+  if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+  if (page === 'dashboard') loadDashboard();
+  else if (page === 'live') {
+    loadLive();
+    liveTimer = setInterval(() => {
+      if (document.getElementById('live-auto').checked) loadLive();
+    }, 3000);
+  }
+  else if (page === 'alarms') loadAlarms();
+  else if (page === 'history') loadHistory();
+  else if (page === 'config') loadConfig();
+}
+
+function fmtUptime(s) {
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.floor(s % 60);
+  return `${h}h ${m}m ${sec}s`;
+}
+
+function loadDashboard() {
+  fetch('/api/dashboard').then(r => r.json()).then(d => {
+    document.getElementById('dash-cards').innerHTML = `
+      <div class="card"><div class="k">Device</div><div class="v" style="font-size:15px">${d.device}</div></div>
+      <div class="card"><div class="k">Uptime</div><div class="v">${fmtUptime(d.uptime_sec || 0)}</div></div>
+      <div class="card"><div class="k">Free Heap</div><div class="v">${Math.round((d.free_heap || 0)/1024)} KB</div></div>
+      <div class="card"><div class="k">Active Alarms</div><div class="v">${d.active_alarms || 0}</div></div>`;
+    document.getElementById('dash-net').innerHTML =
+      `Ethernet: <b>${d.eth_ip}</b> (${d.eth_connected ? 'Connected' : 'Offline'})<br>` +
+      `Wi-Fi: <b>${d.wifi_ip}</b> (${d.wifi_connected ? 'Connected: ' + d.wifi_ssid : 'Offline'})`;
+  }).catch(() => {});
+}
+
+function renderRows(id, list) {
+  const tb = document.getElementById(id);
+  if (!list || !list.length) {
+    tb.innerHTML = '<tr><td colspan="5" style="color:var(--muted)">No data</td></tr>';
+    return;
+  }
+  tb.innerHTML = list.map(x =>
+    `<tr><td>${x.id}</td><td>${x.label}</td><td>${x.value}</td><td>${x.unit}</td><td><span class="badge ok">${x.status}</span></td></tr>`
+  ).join('');
+}
+
+function loadLive() {
+  fetch('/api/live').then(r => r.json()).then(d => {
+    renderRows('tb-in', d.inputs);
+    renderRows('tb-out', d.outputs);
+    renderRows('tb-var', d.vars);
+  }).catch(() => {});
+}
+
+function loadAlarms() {
+  fetch('/api/alarms').then(r => r.json()).then(d => {
+    const tb = document.getElementById('tb-alarms');
+    if (!d.alarms || !d.alarms.length) {
+      tb.innerHTML = '<tr><td colspan="5" style="color:var(--muted)">No active alarms</td></tr>';
+      return;
+    }
+    tb.innerHTML = d.alarms.map(a =>
+      `<tr><td>${a.id}</td><td>${a.time}</td><td><span class="badge err">${a.severity}</span></td><td>${a.message}</td>` +
+      `<td><button class="btn sec" onclick="ackAlarm(${a.id})">Ack</button></td></tr>`
+    ).join('');
+  }).catch(() => {});
+}
+
+function ackAlarm(id) {
+  fetch('/api/alarms/ack', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id})})
+    .then(() => loadAlarms());
+}
+
+function loadHistory() {
+  const pt = document.getElementById('hist-point').value;
+  fetch('/api/history?point=' + encodeURIComponent(pt)).then(r => r.json()).then(d => {
+    const c = document.getElementById('hist-chart');
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    const s = d.samples || [];
+    if (!s.length) return;
+    const vals = s.map(x => x.v);
+    const min = Math.min(...vals) - 0.5, max = Math.max(...vals) + 0.5;
+    const pad = 36, w = c.width - pad * 2, h = c.height - pad * 2;
+    ctx.strokeStyle = '#334155'; ctx.lineWidth = 1;
+    ctx.strokeRect(pad, pad, w, h);
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    s.forEach((p, i) => {
+      const x = pad + (i / Math.max(1, s.length - 1)) * w;
+      const y = pad + h - ((p.v - min) / (max - min || 1)) * h;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.fillStyle = '#94a3b8'; ctx.font = '12px sans-serif';
+    ctx.fillText(max.toFixed(1) + ' ' + (d.unit || ''), 4, pad + 6);
+    ctx.fillText(min.toFixed(1) + ' ' + (d.unit || ''), 4, pad + h);
+  }).catch(() => {});
+}
+
+function togglePsk() {
+  const on = document.getElementById('wg-use-psk').checked;
+  document.getElementById('wg-psk').disabled = !on;
+  document.getElementById('wg-psk-btn').disabled = !on;
+  if (!on) document.getElementById('wg-psk').value = '';
+}
+
+function loadConfig() {
+  fetch('/api/config').then(r => r.json()).then(d => {
+    document.getElementById('wifi-ssid').value = d.wifi_ssid || '';
+    document.getElementById('cfg-modbus-id').value = d.modbus_id || 1;
+    document.getElementById('cfg-eth-ip').value = d.eth_ip || '';
+    document.getElementById('cfg-eth-mask').value = d.eth_mask || '';
+    document.getElementById('cfg-eth-gw').value = d.eth_gw || '';
+    const wg = d.wireguard || {};
+    document.getElementById('wg-enable').checked = !!wg.enable;
+    document.getElementById('wg-port').value = wg.port || 51820;
+    document.getElementById('wg-local').value = (wg.local_ip && wg.local_ip !== '0.0.0.0') ? wg.local_ip : '';
+    document.getElementById('wg-peer').value = (wg.peer_ip && wg.peer_ip !== '0.0.0.0') ? wg.peer_ip : '';
+    document.getElementById('wg-priv').value = wg.private_key || '';
+    document.getElementById('wg-device-pub').value = wg.device_public_key || '';
+    document.getElementById('wg-peer-pub').value = wg.peer_public_key || 'dL9pbo6fjUy9PCJbIMBCcb43KQOZqZcs0C59a7Lb81A=';
+    document.getElementById('wg-use-psk').checked = !!wg.use_preshared_key;
+    document.getElementById('wg-psk').value = wg.preshared_key || '';
+    togglePsk();
+    document.getElementById('wg-status').innerHTML =
+      `Status: <b>${wg.ready ? 'Peer Up' : (wg.enable ? 'Enabled / Connecting' : 'Disabled')}</b>`;
+  }).catch(() => {});
+}
+
+function generateDeviceKey() {
+  const m = document.getElementById('wg-msg');
+  m.innerText = 'Generating device key...';
+  fetch('/api/wireguard/generate_device_key', {method:'POST'})
+    .then(async r => {
+      const d = await r.json().catch(() => ({}));
+      if (!d.ok) {
+        m.innerText = 'Generate failed: ' + (d.error || ('HTTP ' + r.status));
+        return;
+      }
+      document.getElementById('wg-priv').value = d.private_key || '';
+      document.getElementById('wg-device-pub').value = d.device_public_key || '';
+      m.innerText = 'Device key generated. Copy Device public key to the server, then Apply.';
+    })
+    .catch(err => m.innerText = 'Generate failed: ' + err);
+}
+
+function generatePsk() {
+  const m = document.getElementById('wg-msg');
+  fetch('/api/wireguard/generate_psk', {method:'POST'})
+    .then(async r => {
+      const d = await r.json().catch(() => ({}));
+      if (!d.ok) {
+        m.innerText = 'PSK generate failed: ' + (d.error || ('HTTP ' + r.status));
+        return;
+      }
+      document.getElementById('wg-use-psk').checked = true;
+      togglePsk();
+      document.getElementById('wg-psk').value = d.preshared_key || '';
+      m.innerText = 'PSK generated. Leave unchecked unless the server also uses this PSK.';
+    })
+    .catch(err => m.innerText = 'PSK generate failed: ' + err);
+}
+
+function copyDevicePublicKey() {
+  const v = document.getElementById('wg-device-pub').value;
+  const m = document.getElementById('wg-msg');
+  if (!v) {
+    m.innerText = 'No device public key yet. Click Generate Device Key first.';
+    return;
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(v).then(() => m.innerText = 'Device public key copied.')
+      .catch(() => { prompt('Copy Device public key:', v); });
+  } else {
+    prompt('Copy Device public key:', v);
+  }
+}
+
+function scanWifi() {
+  const m = document.getElementById('wifi-msg');
+  m.innerText = 'Scanning...';
+  fetch('/scan').then(r => r.json()).then(d => {
+    const s = document.getElementById('wifi-list');
+    s.innerHTML = '<option value="">-- Select Network --</option>';
+    (d.networks || []).forEach(n => {
+      const o = document.createElement('option'); o.value = n; o.innerText = n; s.appendChild(o);
+    });
+    m.innerText = 'Scan complete';
+  }).catch(() => m.innerText = 'Scan failed');
+}
+
+function saveWifi(e) {
+  e.preventDefault();
+  const m = document.getElementById('wifi-msg');
+  m.innerText = 'Saving...';
+  const body = 'ssid=' + encodeURIComponent(document.getElementById('wifi-ssid').value) +
+               '&password=' + encodeURIComponent(document.getElementById('wifi-pass').value);
+  fetch('/save', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body})
+    .then(() => m.innerText = 'Saved! Device rebooting...')
+    .catch(() => m.innerText = 'Done');
+}
+
+function saveConfig(e) {
+  e.preventDefault();
+  const m = document.getElementById('cfg-msg');
+  const payload = { modbus_id: parseInt(document.getElementById('cfg-modbus-id').value, 10) };
+  fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)})
+    .then(r => r.json()).then(() => m.innerText = 'Config saved')
+    .catch(() => m.innerText = 'Save failed');
+}
+
+function saveWireGuard(e) {
+  e.preventDefault();
+  const m = document.getElementById('wg-msg');
+  const priv = document.getElementById('wg-priv').value.trim();
+  const peerPub = document.getElementById('wg-peer-pub').value.trim();
+  const localIp = document.getElementById('wg-local').value.trim();
+  const endpoint = document.getElementById('wg-peer').value.trim();
+  const usePsk = document.getElementById('wg-use-psk').checked;
+  const psk = usePsk ? document.getElementById('wg-psk').value.trim() : '';
+  if (!priv || !peerPub || !localIp || !endpoint) {
+    m.innerText = 'Need Device private key, Peer public key, VPN IP, Endpoint';
+    return;
+  }
+  if (peerPub.indexOf('PCJblMB') >= 0) {
+    m.innerText = 'Peer public key looks wrong: use capital I in PCJbIMB (not lowercase L).';
+    return;
+  }
+  m.innerText = 'Saving...';
+  const payload = {
+    wireguard: {
+      enable: document.getElementById('wg-enable').checked,
+      private_key: priv,
+      peer_public_key: peerPub,
+      preshared_key: psk,
+      local_ip: localIp,
+      peer_ip: endpoint,
+      port: parseInt(document.getElementById('wg-port').value, 10) || 51820
+    }
+  };
+  fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)})
+    .then(async r => {
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) {
+        m.innerText = 'Save failed: ' + (d.error || ('HTTP ' + r.status));
+        return;
+      }
+      m.innerText = 'Applied. Copy Device public key to Droplet, then watch serial for peer up.';
+      setTimeout(loadConfig, 1000);
+    })
+    .catch(err => m.innerText = 'Save failed: ' + err);
+}
+
+loadDashboard();
+</script>
+</body>
+</html>
