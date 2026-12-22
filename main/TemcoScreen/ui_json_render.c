@@ -935,7 +935,9 @@ static void json_screen_ready(lv_obj_t *scr)
     lv_obj_set_style_align(scr, LV_ALIGN_TOP_LEFT, 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_pad_all(scr, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    json_screen_no_bg(scr);
+    /* build_screen() already cleared the root and then applied bg_image /
+     * bg_color. Clearing again here wiped a custom background as soon as
+     * navigate() entered the screen, including after reboot. */
 }
 
 static void nav_unlock_timer_cb(lv_timer_t *t)
