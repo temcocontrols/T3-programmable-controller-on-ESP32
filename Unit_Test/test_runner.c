@@ -50,11 +50,19 @@ extern void test_device_properties(void);
 // New Test Functions from test_system_data.c
 extern void test_local_points_database(void);
 extern void test_remote_and_network_points_database(void);
+extern void test_bacnet_trendlog_blob_size(void);
+extern void test_bacnet_config_writes_do_not_save_points(void);
+extern void test_firmware_revision_encoding(void);
 extern void test_extra_apis_suite(void);
 
 #include "define.h"
 #include "controls.h"
+#include "user_data.h"
 #include <string.h>
+
+#if NEW_IO
+extern void test_bound_io_defaults(void);
+#endif
 
 extern Str_in_point inputs[];
 extern Str_out_point outputs[];
@@ -159,6 +167,12 @@ int main(void)
     // 9. System Logic & Local DB Tests
     RUN_TEST(test_local_points_database);
     RUN_TEST(test_remote_and_network_points_database);
+    RUN_TEST(test_bacnet_trendlog_blob_size);
+    RUN_TEST(test_bacnet_config_writes_do_not_save_points);
+    RUN_TEST(test_firmware_revision_encoding);
+#if NEW_IO
+    RUN_TEST(test_bound_io_defaults);
+#endif
 
     // 10. Automatically Generated Extra APIs Verification
     RUN_TEST(test_extra_apis_suite);

@@ -97,6 +97,7 @@ MOCK_SRCS = mocks/mock_freertos.c \
 
 # Main Application C files active in CMakeLists
 MAIN_SRCS = app_main.c \
+            bacnet_link_glue.c \
             modbus.c \
             Mqtt_Handler/Mqtt_Handler.c \
             i2c_task.c \

@@ -6,7 +6,9 @@
 #include "esp_attr.h"
 #include "bacnet.h"
 
+#ifndef NEW_IO
 #define NEW_IO  0  // 要同步修改bacnet库里的定义
+#endif
 
 Str_points_ptr put_io_buf(Point_type_equate type, uint8 point);
 
@@ -463,6 +465,7 @@ extern Str_in_point 		*new_inputs;
 extern Str_out_point 		*new_outputs;
 extern Str_variable_point 	*new_vars;
 void bacnet_io_buffers_bind(void);
+void init_bound_io_defaults(void);
 extern EXT_RAM_BSS_ATTR Str_in_point  inputs[MAX_INS];
 extern EXT_RAM_BSS_ATTR Str_out_point  	outputs[MAX_OUTS];
 //extern Str_out_point   	*outputs;

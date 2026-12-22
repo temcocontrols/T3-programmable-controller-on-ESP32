@@ -2,6 +2,7 @@
 #include "define.h"
 #include "controls.h"
 #include "bacnet.h"
+#include "user_data.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
@@ -22,6 +23,105 @@ extern STR_REMOTE_PANEL_DB remote_panel_db[];
 extern U8_T remote_panel_num;
 extern U8_T panel_number;
 extern Str_variable_point vars[];
+
+extern uint16_t flash_trendlog_num[MAX_MONITORS * 2];
+extern void save_flash_trendlog_num(void);
+extern void save_TemcoAV_value(uint16_t index, uint32_t value);
+extern const char *mock_nvs_blob_key;
+extern const void *mock_nvs_blob_value;
+extern size_t mock_nvs_blob_length;
+extern const char *mock_saved_uint8_key;
+extern uint8_t mock_saved_uint8_value;
+extern unsigned int mock_saved_uint8_count;
+extern unsigned int mock_save_point_info_count;
+
+#if NEW_IO
+extern Str_in_point inputs[];
+extern Str_out_point outputs[];
+extern void Flash_Inital(void);
+extern void read_point_info(void);
+extern uint8_t mock_partition_fill;
+extern uint32_t mock_partition_data_offset;
+extern const void *mock_partition_data;
+extern size_t mock_partition_data_size;
+
+void test_bound_io_defaults(void) {
+    max_inputs = max_outputs = max_vars = 0;
+    bacnet_io_buffers_bind();
+    TEST_ASSERT_EQUAL_PTR(inputs, new_inputs);
+    TEST_ASSERT_EQUAL_PTR(outputs, new_outputs);
+    TEST_ASSERT_EQUAL_PTR(vars, new_vars);
+    TEST_ASSERT_EQUAL_UINT8(1, inputs[MAX_INS - 1].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(1, outputs[0].range);
+    TEST_ASSERT_EQUAL_UINT8(0, outputs[0].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(4, outputs[12].range);
+    TEST_ASSERT_EQUAL_UINT8(1, outputs[12].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(1, vars[MAX_VARS - 1].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(2, vars[MAX_VARS - 1].unused);
+
+    max_inputs = MAX_INS;
+    max_outputs = MAX_OUTS;
+    max_vars = MAX_VARS;
+    Modbus.mini_type = MINI_TSTAT11;
+    mock_partition_fill = 0xff;
+    Flash_Inital();
+    read_point_info();
+    TEST_ASSERT_EQUAL_UINT8(Humidty, inputs[1].range);
+    TEST_ASSERT_EQUAL_UINT8(CO2_PPM, inputs[2].range);
+    TEST_ASSERT_EQUAL_UINT8(TVOC_PPB, inputs[3].range);
+    TEST_ASSERT_EQUAL_UINT8(1, inputs[1].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(1, inputs[2].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(1, inputs[3].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(0, inputs[4].digital_analog);
+
+    static Str_in_point saved_inputs[MAX_INS];
+    memcpy(saved_inputs, inputs, sizeof(saved_inputs));
+    saved_inputs[1].digital_analog = 0;
+    saved_inputs[1].value = 1234;
+    mock_partition_data_offset = MAX_OUTS * sizeof(Str_out_point);
+    mock_partition_data = saved_inputs;
+    mock_partition_data_size = sizeof(saved_inputs);
+    bacnet_io_buffers_bind();
+    read_point_info();
+    TEST_ASSERT_EQUAL_UINT8(0, inputs[1].digital_analog);
+    TEST_ASSERT_EQUAL_INT32(1234, inputs[1].value);
+    mock_partition_data = NULL;
+    mock_partition_fill = 0;
+
+    inputs[1].digital_analog = 0;
+    inputs[1].control = 0;
+    bacnet_io_buffers_bind();
+    TEST_ASSERT_EQUAL_UINT8(1, inputs[1].digital_analog);
+    TEST_ASSERT_EQUAL_UINT8(1, inputs[1].control);
+}
+#endif
+
+void test_firmware_revision_encoding(void) {
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(6909, SOFTREV);
+}
+
+void test_bacnet_trendlog_blob_size(void) {
+    mock_nvs_blob_key = NULL;
+    mock_nvs_blob_value = NULL;
+    mock_nvs_blob_length = 0;
+    save_flash_trendlog_num();
+    TEST_ASSERT_EQUAL_STRING("TRENDLOG_NUM", mock_nvs_blob_key);
+    TEST_ASSERT_EQUAL_PTR(flash_trendlog_num, mock_nvs_blob_value);
+    TEST_ASSERT_EQUAL_UINT(sizeof(flash_trendlog_num), mock_nvs_blob_length);
+}
+
+void test_bacnet_config_writes_do_not_save_points(void) {
+    const char *keys[] = {"MODBUS_ID", "BAUD_RATE", "UART0_CONFIG"};
+    for (uint16_t i = 0; i < 3; i++) {
+        mock_saved_uint8_count = 0;
+        mock_save_point_info_count = 0;
+        save_TemcoAV_value(i, i + 1);
+        TEST_ASSERT_EQUAL_UINT(1, mock_saved_uint8_count);
+        TEST_ASSERT_EQUAL_STRING(keys[i], mock_saved_uint8_key);
+        TEST_ASSERT_EQUAL_UINT8(i + 1, mock_saved_uint8_value);
+        TEST_ASSERT_EQUAL_UINT(0, mock_save_point_info_count);
+    }
+}
 
 void test_local_points_database(void) {
     Point p = {0};

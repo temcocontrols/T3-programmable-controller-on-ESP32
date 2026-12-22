@@ -88,6 +88,18 @@ jobs:
           EXIT_CODE=$?
           exit $EXIT_CODE
 
+      - name: Test NEW_IO configuration
+        working-directory: Unit_Test
+        env:
+          ASAN_OPTIONS: "halt_on_error=1:print_stats=1:detect_stack_use_after_return=1:detect_odr_violation=0"
+          UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
+        run: |
+          make clean
+          make run_tests -j$(nproc) \
+            EXTRA_CFLAGS="-DNEW_IO=1 -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1" \
+            EXTRA_LDFLAGS="-fsanitize=address,undefined"
+          ./run_tests
+
       # ------------------------------------------------------------ #
       # 6. Upload log
       # ------------------------------------------------------------ #

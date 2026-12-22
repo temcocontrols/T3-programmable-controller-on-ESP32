@@ -13,6 +13,7 @@
 #define SOFTREV     7000
 
 
+
 #define		SW_OFF 	 0
 #define 	SW_HAND	 2
 #define		SW_AUTO	 1
