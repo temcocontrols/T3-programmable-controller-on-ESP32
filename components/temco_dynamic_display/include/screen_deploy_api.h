@@ -10,7 +10,7 @@ typedef struct {
     bool forced_compiled; /* runtime switch: JSON renderer disabled by request */
     char mode[10];      /* "auto" | "json" | "compiled" */
     bool mode_failed;   /* JSON was wanted but could not be served */
-    char screen[40];    /* current screen name */
+    char screen[64];    /* current screen name */
     char last_error[96];
 } screen_ui_status_t;
 
@@ -41,12 +41,19 @@ void screen_deploy_set_ui_goto_hook(screen_ui_goto_fn goto_fn);
 void screen_deploy_set_ui_debug_hook(screen_ui_debug_fn debug_fn);
 void screen_deploy_set_ui_invalidate_hook(screen_ui_invalidate_fn invalidate_fn);
 
+/* Drop decoded hub images and rebuild the current JSON screen. */
+typedef void (*screen_ui_images_fn)(void);
+void screen_deploy_set_ui_images_hook(screen_ui_images_fn images_fn);
+
 /* Tell the renderer the stored screen set changed outside a deploy transaction
  * (factory reset): it re-evaluates the mode and reloads the UI. */
 void screen_deploy_notify_applied(void);
 
 /* REST PUT/PATCH of a single screen: rebuild that screen only. */
 void screen_deploy_notify_screen(const char *name);
+
+/* REST image push/delete: drop cached pixels and rebuild the current screen. */
+void screen_deploy_notify_images(void);
 
 /* Registers the deploy-transaction, capacity and status endpoints.
  * Called once from dynamic_display_task() after the legacy routes. */

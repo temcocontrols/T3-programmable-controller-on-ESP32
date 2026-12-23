@@ -40,7 +40,7 @@
 
 static char s_active = 'A';
 static int  s_revision = 0;
-static char s_start_screen[40];
+static char s_start_screen[64];
 static bool s_commit_valid;
 static int  s_last_screens = 0;
 static int  s_last_images = 0;
@@ -93,29 +93,31 @@ static bool screen_json_is_renderable(const cJSON *root)
     const cJSON *widgets = cJSON_GetObjectItem(root, "widgets");
     if (!cJSON_IsObject(widgets)) return false;
 
+    /* A blank screen is widgets:{} . The renderer still paints bg_color /
+     * bg_image, which is the empty-screen and background-only deploy. */
+    if (!widgets->child) return true;
+
     const cJSON *widget = NULL;
     cJSON_ArrayForEach(widget, widgets) {
         const cJSON *type = cJSON_GetObjectItem(widget, "type");
         const cJSON *sub_type = cJSON_GetObjectItem(widget, "sub_type");
-        const cJSON *children = cJSON_GetObjectItem(widget, "children");
-        const cJSON *child = NULL;
-        bool has_widget_child = false;
-        cJSON_ArrayForEach(child, children) {
-            const cJSON *child_type = cJSON_GetObjectItem(child, "type");
-            if (cJSON_IsObject(child) && cJSON_IsString(child_type) &&
-                strcmp(child_type->valuestring, "Widget") == 0) {
-                has_widget_child = true;
-                break;
-            }
-        }
         if (cJSON_IsObject(widget) && cJSON_IsString(type) &&
             strcmp(type->valuestring, "Widget") == 0 &&
-            cJSON_IsString(sub_type) && strcmp(sub_type->valuestring, "screen") == 0 &&
-            cJSON_IsObject(children) && has_widget_child) {
+            cJSON_IsString(sub_type) && strcmp(sub_type->valuestring, "screen") == 0) {
             return true;
         }
     }
     return false;
+}
+
+bool screen_txn_is_renderable_screen_json(const char *json, size_t len)
+{
+    if (!json || len == 0) return false;
+    cJSON *root = cJSON_ParseWithLength(json, len);
+    if (!root) return false;
+    bool ok = screen_json_is_renderable(root);
+    cJSON_Delete(root);
+    return ok;
 }
 
 static void discard_stale_deploy(void);
@@ -305,7 +307,7 @@ static void format_commit(char *json, size_t json_len, char slot, int revision,
                           const char *start_screen)
 {
     snprintf(json, json_len,
-             "{\"record\":1,\"slot\":\"%c\",\"revision\":%d,\"start\":\"%.39s\",\"crc\":%u}",
+             "{\"record\":1,\"slot\":\"%c\",\"revision\":%d,\"start\":\"%.63s\",\"crc\":%u}",
              slot, revision, start_screen ? start_screen : "",
              (unsigned)commit_crc(slot, revision));
 }
@@ -407,7 +409,7 @@ typedef struct {
     char id[32];
     char slot;
     int  revision;
-    char start_screen[40];
+    char start_screen[64];
 } marker_info_t;
 
 /* Reads and validates the open-deploy marker. Fails when no transaction is
@@ -445,8 +447,25 @@ static esp_err_t read_marker(marker_info_t *out)
     return err;
 }
 
+/* begin() treats any non-empty marker file as an open deploy. stage/abort
+ * need a parseable marker. A truncated or unreadable file therefore blocks
+ * every later begin, including across reboot, unless it is removed here. */
+static void drop_unreadable_marker(void)
+{
+    marker_info_t marker;
+    if (read_marker(&marker) == ESP_OK) return;
+
+    struct stat st;
+    if (stat(MARKER_FILE, &st) != 0) return;
+
+    ESP_LOGW(TAG, "dropping unreadable deploy marker");
+    unlink(MARKER_FILE);
+    unlink(MARKER_FILE ".tmp");
+}
+
 static void discard_stale_deploy(void)
 {
+    drop_unreadable_marker();
     marker_info_t stale;
     if (read_marker(&stale) != ESP_OK) return;
     /* Commit writes the new slot first and deletes the marker second. A cut
@@ -497,13 +516,21 @@ static esp_err_t index_append(char slot, const char *area, const char *name, siz
 
     cJSON *entries = NULL;
     size_t len = 0;
+    struct stat st;
+    bool exists = (stat(path, &st) == 0 && st.st_size > 0);
     char *text = read_whole_file(path, &len);
+    /* A failed read of an existing index must not start a new array: that
+     * would drop every file staged before this one and commit would then
+     * report the start screen missing. */
+    if (exists && !text) return ESP_FAIL;
     if (text) {
         entries = cJSON_Parse(text);
         free(text);
-    }
-    if (!cJSON_IsArray(entries)) {
-        if (entries) cJSON_Delete(entries);
+        if (!cJSON_IsArray(entries)) {
+            if (entries) cJSON_Delete(entries);
+            return ESP_FAIL;
+        }
+    } else {
         entries = cJSON_CreateArray();
     }
     if (!entries) return ESP_ERR_NO_MEM;
@@ -599,15 +626,20 @@ int screen_txn_revision(void)
 
 esp_err_t screen_txn_note_customized(void)
 {
+    if (!screen_store_lock()) return ESP_ERR_NO_MEM;
     if (!s_ready) {
+        screen_store_unlock();
         return ESP_ERR_INVALID_STATE;
     }
     if (s_revision > 0) {
+        screen_store_unlock();
         return ESP_OK;
     }
     const char *start = s_start_screen[0] ? s_start_screen : "start_up_screen";
     ESP_LOGI(TAG, "REST edit: slot %c revision 0 -> 1 (keep live screens across reboot)", s_active);
-    return write_commit(s_active, 1, start);
+    esp_err_t err = write_commit(s_active, 1, start);
+    screen_store_unlock();
+    return err;
 }
 
 bool screen_txn_is_ready(void)
@@ -654,7 +686,7 @@ void screen_slot_path(const char *area, const char *name, char *buf, size_t n)
     slot_file(s_active, area, name, buf, n);
 }
 
-esp_err_t screen_txn_list_active(const char *area, char names[][32],
+esp_err_t screen_txn_list_active(const char *area, char names[][64],
                                  size_t max_count, size_t *out_count)
 {
     if (!names || !out_count) return ESP_ERR_INVALID_ARG;
@@ -680,7 +712,7 @@ esp_err_t screen_txn_list_active(const char *area, char names[][32],
         const char *dot = strrchr(e->d_name, '.');
         if (!dot || strcmp(dot, ".json") != 0) continue;
         size_t len = (size_t)(dot - e->d_name);
-        if (len == 0 || len >= 32) continue;
+        if (len == 0 || len >= 64) continue;
         memcpy(names[count], e->d_name, len);
         names[count][len] = '\0';
         count++;
@@ -753,10 +785,14 @@ esp_err_t screen_txn_capacity(screen_txn_capacity_t *out)
 {
     if (!out) return ESP_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
+    if (!screen_store_lock()) return ESP_ERR_NO_MEM;
 
     size_t total = 0, used = 0;
     esp_err_t err = esp_spiffs_info(SCREEN_TXN_PARTITION, &total, &used);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) {
+        screen_store_unlock();
+        return err;
+    }
 
     out->total = total;
     out->used = used;
@@ -769,35 +805,49 @@ esp_err_t screen_txn_capacity(screen_txn_capacity_t *out)
     /* `begin` wipes the inactive slot before staging, so whatever it holds now
      * is reclaimable by the next deploy. */
     out->slot_free = out->free + slot_bytes(other_slot(s_active));
+    screen_store_unlock();
     return ESP_OK;
 }
 
 esp_err_t screen_txn_begin(const char *deploy_id, int revision, const char *start_screen)
 {
-    if (!s_ready || !deploy_id || !deploy_id[0]) return ESP_ERR_INVALID_STATE;
+    if (!deploy_id || !deploy_id[0]) return ESP_ERR_INVALID_STATE;
     if (start_screen && start_screen[0] && !valid_screen_name(start_screen)) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (!screen_store_lock()) return ESP_ERR_NO_MEM;
+    if (!s_ready) {
+        screen_store_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
 
     if (revision != 0 && revision <= s_revision) {
+        screen_store_unlock();
         return ESP_ERR_INVALID_VERSION;
     }
 
     /* one transaction at a time */
+    drop_unreadable_marker();
     struct stat st;
     if (stat(MARKER_FILE, &st) == 0 && st.st_size > 0) {
+        screen_store_unlock();
         return ESP_ERR_INVALID_STATE;
     }
 
     char slot = other_slot(s_active);
     esp_err_t err = wipe_slot(slot);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) {
+        screen_store_unlock();
+        return err;
+    }
 
     char json[256];
     snprintf(json, sizeof(json),
-             "{\"id\":\"%s\",\"revision\":%d,\"start_screen\":\"%.39s\",\"slot\":\"%c\"}",
+             "{\"id\":\"%s\",\"revision\":%d,\"start_screen\":\"%.63s\",\"slot\":\"%c\"}",
              deploy_id, revision, start_screen ? start_screen : "", slot);
-    return write_file_atomic(MARKER_FILE, json, strlen(json));
+    err = write_file_atomic(MARKER_FILE, json, strlen(json));
+    screen_store_unlock();
+    return err;
 }
 
 esp_err_t screen_txn_stage(const char *deploy_id, const char *area, const char *name,
@@ -805,15 +855,9 @@ esp_err_t screen_txn_stage(const char *deploy_id, const char *area, const char *
                            screen_txn_error_t *err_code)
 {
     if (err_code) *err_code = SCREEN_TXN_OK;
-    if (!s_ready || !deploy_id || !area || !name || !data) {
+    if (!deploy_id || !area || !name || !data) {
         if (err_code) *err_code = SCREEN_TXN_E_ARG;
         return ESP_ERR_INVALID_ARG;
-    }
-
-    marker_info_t marker;
-    if (read_marker(&marker) != ESP_OK || strcmp(marker.id, deploy_id) != 0) {
-        if (err_code) *err_code = SCREEN_TXN_E_NO_TXN;
-        return ESP_ERR_INVALID_STATE;
     }
 
     if (len > MAX_FILE_BYTES) {
@@ -840,6 +884,23 @@ esp_err_t screen_txn_stage(const char *deploy_id, const char *area, const char *
     }
     cJSON_Delete(parsed);
 
+    if (!screen_store_lock()) {
+        if (err_code) *err_code = SCREEN_TXN_E_IO;
+        return ESP_ERR_NO_MEM;
+    }
+    if (!s_ready) {
+        screen_store_unlock();
+        if (err_code) *err_code = SCREEN_TXN_E_ARG;
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    marker_info_t marker;
+    if (read_marker(&marker) != ESP_OK || strcmp(marker.id, deploy_id) != 0) {
+        screen_store_unlock();
+        if (err_code) *err_code = SCREEN_TXN_E_NO_TXN;
+        return ESP_ERR_INVALID_STATE;
+    }
+
     size_t total = 0, used = 0;
     if (esp_spiffs_info(SCREEN_TXN_PARTITION, &total, &used) == ESP_OK) {
         size_t free_bytes = (total > used) ? (total - used) : 0;
@@ -847,6 +908,7 @@ esp_err_t screen_txn_stage(const char *deploy_id, const char *area, const char *
         size_t need = (len * 2) + 4096;
         if (need < len) need = (size_t)-1;
         if (free_bytes < need || free_bytes - need < RESERVED_BYTES) {
+            screen_store_unlock();
             if (err_code) *err_code = SCREEN_TXN_E_NO_SPACE;
             return ESP_ERR_NO_MEM;
         }
@@ -856,9 +918,22 @@ esp_err_t screen_txn_stage(const char *deploy_id, const char *area, const char *
     slot_file(marker.slot, area, name, path, sizeof(path));
     esp_err_t err = write_file_atomic(path, data, len);
     if (err != ESP_OK) {
+        screen_store_unlock();
         if (err_code) *err_code = SCREEN_TXN_E_IO;
         return err;
     }
+
+    /* SPIFFS can report a full write and still leave a short or unreadable
+     * file. Read it back before indexing so commit does not see a bad screen. */
+    size_t stored_len = 0;
+    char *stored = read_whole_file(path, &stored_len);
+    if (!stored || stored_len != len || memcmp(stored, data, len) != 0) {
+        free(stored);
+        screen_store_unlock();
+        if (err_code) *err_code = SCREEN_TXN_E_IO;
+        return ESP_FAIL;
+    }
+    free(stored);
 
     char sha[65];
     sha256_hex(data, len, sha, sizeof(sha));
@@ -867,20 +942,28 @@ esp_err_t screen_txn_stage(const char *deploy_id, const char *area, const char *
     }
 
     if (index_append(marker.slot, area, name, len, sha) != ESP_OK) {
+        screen_store_unlock();
         if (err_code) *err_code = SCREEN_TXN_E_IO;
         return ESP_FAIL;
     }
+    screen_store_unlock();
     return ESP_OK;
 }
 
 esp_err_t screen_txn_commit(const char *deploy_id, int *revision_out,
                             char *problems, size_t problems_len)
 {
-    if (!s_ready || !deploy_id) return ESP_ERR_INVALID_ARG;
+    if (!deploy_id) return ESP_ERR_INVALID_ARG;
     if (problems && problems_len) problems[0] = '\0';
+    if (!screen_store_lock()) return ESP_ERR_NO_MEM;
+    if (!s_ready) {
+        screen_store_unlock();
+        return ESP_ERR_INVALID_ARG;
+    }
 
     marker_info_t marker;
     if (read_marker(&marker) != ESP_OK || strcmp(marker.id, deploy_id) != 0) {
+        screen_store_unlock();
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -896,6 +979,7 @@ esp_err_t screen_txn_commit(const char *deploy_id, int *revision_out,
     free(itext);
     if (!cJSON_IsArray(entries)) {
         if (entries) cJSON_Delete(entries);
+        screen_store_unlock();
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -971,22 +1055,28 @@ esp_err_t screen_txn_commit(const char *deploy_id, int *revision_out,
      * would be no screen to fall back to */
     if (screens == 0) {
         append_problem(problems, problems_len, "screens", "*", "empty");
+        screen_store_unlock();
         return ESP_ERR_INVALID_STATE;
     }
 
     if (!start_present) {
         append_problem(problems, problems_len, "screens", effective_start,
                        "missing_start_screen");
+        screen_store_unlock();
         return ESP_ERR_INVALID_STATE;
     }
 
     if (bad > 0) {
+        screen_store_unlock();
         return ESP_ERR_INVALID_STATE;
     }
 
     /* the atomic switch */
     esp_err_t err = write_commit(slot, revision, marker.start_screen);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) {
+        screen_store_unlock();
+        return err;
+    }
 
     unlink(MARKER_FILE);
     if (revision_out) *revision_out = revision;
@@ -994,6 +1084,7 @@ esp_err_t screen_txn_commit(const char *deploy_id, int *revision_out,
     s_last_images = images;
     ESP_LOGI(TAG, "committed slot %c revision %d start screen \"%.40s\"", slot, revision,
              marker.start_screen);
+    screen_store_unlock();
     return ESP_OK;
 }
 
@@ -1001,29 +1092,42 @@ esp_err_t screen_txn_open_id(char *out, size_t out_len)
 {
     if (!out || out_len == 0) return ESP_ERR_INVALID_ARG;
     out[0] = '\0';
+    if (!screen_store_lock()) return ESP_ERR_NO_MEM;
     marker_info_t marker;
-    if (read_marker(&marker) != ESP_OK) return ESP_ERR_NOT_FOUND;
+    if (read_marker(&marker) != ESP_OK) {
+        screen_store_unlock();
+        return ESP_ERR_NOT_FOUND;
+    }
     snprintf(out, out_len, "%s", marker.id);
+    screen_store_unlock();
     return ESP_OK;
 }
 
 esp_err_t screen_txn_abort(const char *deploy_id)
 {
-    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    if (!screen_store_lock()) return ESP_ERR_NO_MEM;
+    if (!s_ready) {
+        screen_store_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
 
     marker_info_t marker;
     if (read_marker(&marker) != ESP_OK) {
+        drop_unreadable_marker();
+        screen_store_unlock();
         return ESP_ERR_NOT_FOUND;
     }
     /* A different id must not be reported as success: the open deploy stays,
      * and the caller has to abort that id or the next begin stays blocked. */
     if (deploy_id && deploy_id[0] && strcmp(marker.id, deploy_id) != 0) {
+        screen_store_unlock();
         return ESP_ERR_INVALID_STATE;
     }
 
     wipe_slot(marker.slot);
     unlink(MARKER_FILE);
     ESP_LOGW(TAG, "deploy %s aborted, slot %c discarded", marker.id, marker.slot);
+    screen_store_unlock();
     return ESP_OK;
 }
 
@@ -1031,14 +1135,19 @@ esp_err_t screen_txn_status_json(const char *deploy_id, char **out)
 {
     if (out) *out = NULL;
     if (!deploy_id || !deploy_id[0] || !out) return ESP_ERR_INVALID_ARG;
+    if (!screen_store_lock()) return ESP_ERR_NO_MEM;
 
     marker_info_t marker;
     if (read_marker(&marker) != ESP_OK || strcmp(marker.id, deploy_id) != 0) {
+        screen_store_unlock();
         return ESP_ERR_NOT_FOUND;
     }
 
     cJSON *root = cJSON_CreateObject();
-    if (!root) return ESP_ERR_NO_MEM;
+    if (!root) {
+        screen_store_unlock();
+        return ESP_ERR_NO_MEM;
+    }
     cJSON_AddStringToObject(root, "deploy_id", marker.id);
     char slot[2] = { marker.slot, 0 };
     cJSON_AddStringToObject(root, "slot", slot);
@@ -1071,6 +1180,7 @@ esp_err_t screen_txn_status_json(const char *deploy_id, char **out)
 
     *out = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
+    screen_store_unlock();
     return *out ? ESP_OK : ESP_ERR_NO_MEM;
 }
 

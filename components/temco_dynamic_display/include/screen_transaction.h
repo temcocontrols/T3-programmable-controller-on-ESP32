@@ -33,6 +33,10 @@ const char *screen_txn_active_slot(void);
 int screen_txn_revision(void);
 bool screen_txn_is_ready(void);
 
+/* True when `json` is an object with a widgets object. Empty widgets is a
+ * blank screen. Direct PUT/PATCH use the same rule as deploy staging. */
+bool screen_txn_is_renderable_screen_json(const char *json, size_t len);
+
 /* REST PUT/PATCH writes the active slot in place.  Bump revision 0 → 1 so the
  * next boot does not treat those files as factory JSON and overwrite them. */
 esp_err_t screen_txn_note_customized(void);
@@ -49,7 +53,7 @@ esp_err_t screen_txn_read_active(const char *area, const char *name,
                                  char **out_buf, size_t *out_len);
 
 /* names (without .json) of every file of `area` in the active slot */
-esp_err_t screen_txn_list_active(const char *area, char names[][32],
+esp_err_t screen_txn_list_active(const char *area, char names[][64],
                                  size_t max_count, size_t *out_count);
 
 /* path of a file inside the active slot: /spiffs/<A|B>/<area>/<name>.json */

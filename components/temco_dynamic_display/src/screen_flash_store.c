@@ -554,10 +554,35 @@ static size_t embedded_text_len(const char *start, const char *end)
     return len;
 }
 
-static bool file_size_matches(const char *path, size_t want)
+static bool file_content_matches(const char *path, const char *want, size_t want_len)
 {
     struct stat st;
-    return stat(path, &st) == 0 && st.st_size > 0 && (size_t)st.st_size == want;
+    if (!path || !want || stat(path, &st) != 0 || st.st_size <= 0 ||
+        (size_t)st.st_size != want_len) {
+        return false;
+    }
+
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return false;
+    }
+
+    char buf[512];
+    size_t off = 0;
+    bool match = true;
+    while (off < want_len) {
+        size_t chunk = want_len - off;
+        if (chunk > sizeof(buf)) {
+            chunk = sizeof(buf);
+        }
+        if (fread(buf, 1, chunk, f) != chunk || memcmp(buf, want + off, chunk) != 0) {
+            match = false;
+            break;
+        }
+        off += chunk;
+    }
+    fclose(f);
+    return match;
 }
 
 static esp_err_t seed_default_screens_if_empty(void)
@@ -573,7 +598,8 @@ static esp_err_t seed_default_screens_if_empty(void)
         fill_screen_file(path, sizeof(path), DEFAULT_SCREENS[i].name);
         size_t len = embedded_text_len(DEFAULT_SCREENS[i].start, DEFAULT_SCREENS[i].end);
         bool write = !file_looks_complete(path);
-        if (!write && refresh_factory && !file_size_matches(path, len)) {
+        if (!write && refresh_factory &&
+            !file_content_matches(path, DEFAULT_SCREENS[i].start, len)) {
             write = true;
         }
         if (write) {

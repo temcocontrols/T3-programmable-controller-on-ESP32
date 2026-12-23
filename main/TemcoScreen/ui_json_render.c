@@ -48,18 +48,18 @@
 #define MAX_IMAGES 24
 
 typedef struct {
-    char name[40];
+    char name[64];
     lv_obj_t *scr;
 } scr_cache_t;
 
 typedef struct {
-    char name[48];
+    char name[64];
     lv_image_dsc_t dsc;
     void *pixels;
 } img_cache_t;
 
 typedef struct {
-    char name[40];
+    char name[64];
     int anim;
     int speed;
     int delay;        /* ms before navigating; used when loading a screen triggers it */
@@ -388,17 +388,18 @@ static bool json_mode_wanted(void)
     return s_mode != UI_MODE_COMPILED;
 }
 static volatile bool s_reload;
+static volatile bool s_images_stale;
 #define DIRTY_MAX 16
-static char s_dirty[DIRTY_MAX][40];
+static char s_dirty[DIRTY_MAX][64];
 static int s_dirty_n;
-static char s_goto[40];
+static char s_goto[64];
 static volatile bool s_goto_req;
-static char s_current[40];
+static char s_current[64];
 static uint32_t s_screen_generation;
-static char s_building[40];  /* screen name while build_children is running */
+static char s_building[64];  /* screen name while build_children is running */
 static bool s_nav_lock;
 static lv_timer_t *s_nav_unlock_tmr;
-static char s_nav_qname[40];
+static char s_nav_qname[64];
 static int s_nav_qanim;
 static int s_nav_qspeed;
 static int s_nav_qdelay;
@@ -418,7 +419,7 @@ static void watchdog_cb(void *arg);   /* esp_timer, defined below */
 #define PREWARM_MAX 24
 #define PREWARM_IDLE_MS 3000
 #define PREWARM_GAP_MS 1500
-static char s_prewarm[PREWARM_MAX][32];
+static char s_prewarm[PREWARM_MAX][64];
 static int s_prewarm_count;
 static int s_prewarm_at;
 static bool s_prewarm_done;
@@ -2249,6 +2250,13 @@ static void drop_cached_index(int i)
     s_screens[s_screen_count].name[0] = '\0';
 }
 
+static void invalidate_images_cb(void)
+{
+    taskENTER_CRITICAL(&s_lock);
+    s_images_stale = true;
+    taskEXIT_CRITICAL(&s_lock);
+}
+
 static void invalidate_screen_cb(const char *name)
 {
     if (!name || !name[0]) {
@@ -2275,9 +2283,9 @@ static void invalidate_screen_cb(const char *name)
 
 static void apply_dirty(void)
 {
-    char names[DIRTY_MAX][40];
+    char names[DIRTY_MAX][64];
     int n = 0;
-    char current[40];
+    char current[64];
 
     taskENTER_CRITICAL(&s_lock);
     n = s_dirty_n;
@@ -2383,6 +2391,42 @@ static bool boot_ui(void)
     set_active(true);
     ESP_LOGI(TAG, "JSON UI active: %s", start);
     return true;
+}
+
+static void rebuild_current_screen(const char *name)
+{
+    lv_obj_t *blank = lv_obj_create(NULL);
+    if (blank) {
+        json_screen_no_bg(blank);
+        lv_screen_load(blank);
+    }
+    delete_screens();
+    free_images();
+
+    lv_obj_t *scr = build_screen(name);
+    if (!scr) {
+        set_build_ok(false);
+        set_error("failed to rebuild current screen");
+        set_active(false);
+        if (blank) lv_obj_delete(blank);
+        ESP_LOGE(TAG, "image refresh failed");
+        show_compiled_ui();
+        return;
+    }
+
+    lv_screen_load(scr);
+    settle_content(scr);
+    if (blank) lv_obj_delete(blank);
+
+    snprintf(s_screens[0].name, sizeof(s_screens[0].name), "%s", name);
+    s_screens[0].scr = scr;
+    s_screen_count = 1;
+
+    set_current(name);
+    set_build_ok(true);
+    set_error("");
+    set_active(true);
+    ESP_LOGI(TAG, "JSON UI image cache refreshed: %s", name);
 }
 
 static void reload_ui(void)
@@ -2539,6 +2583,7 @@ void ui_json_render_register(void)
     screen_deploy_set_ui_hooks(status_cb, apply_cb);
     screen_deploy_set_ui_mode_hook(mode_set);
     screen_deploy_set_ui_invalidate_hook(invalidate_screen_cb);
+    screen_deploy_set_ui_images_hook(invalidate_images_cb);
     screen_deploy_set_ui_goto_hook(ui_json_render_goto);
 #if UI_JSON_DEBUG_LAYOUT
     screen_deploy_set_ui_debug_hook(dbg_set);
@@ -2771,6 +2816,24 @@ void ui_json_render_service(void)
             return;
         }
         reload_ui();
+        return;
+    }
+
+    bool images_stale = false;
+    taskENTER_CRITICAL(&s_lock);
+    if (s_images_stale && !s_nav_lock) {
+        s_images_stale = false;
+        images_stale = true;
+    }
+    taskEXIT_CRITICAL(&s_lock);
+    if (images_stale) {
+        if (!json_mode_wanted()) {
+            free_images();
+        } else {
+            char cur[sizeof(s_current)];
+            snprintf(cur, sizeof(cur), "%s", s_current[0] ? s_current : start_screen_name());
+            rebuild_current_screen(cur);
+        }
         return;
     }
 

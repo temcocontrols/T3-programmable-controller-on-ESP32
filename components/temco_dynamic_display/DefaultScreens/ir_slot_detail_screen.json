@@ -272,6 +272,7 @@
           "height": 178,
           "obj_text": "",
           "scroll_dir": "VER",
+          "scrollable": true,
           "style": {
             "MAIN": {
               "DEFAULT": {

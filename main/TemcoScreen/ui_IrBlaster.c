@@ -31,6 +31,8 @@ static uint8_t s_suppress_click;
 static int s_grid_lib_n = -1;
 static int s_grid_custom_n = -1;
 static uint8_t s_grid_learn = 0xFF;
+static lv_obj_t *s_grid_seen;
+static uint32_t s_grid_generation;
 
 bool ui_ir_blaster_visible(void)
 {
@@ -597,6 +599,17 @@ void ui_IrSlotDetail_refresh(void)
 
     maybe_lib_popup();
 
+    if (json) {
+        uint32_t gen = ui_json_render_generation();
+        if (grid != s_grid_seen || gen != s_grid_generation) {
+            s_grid_lib_n = -1;
+            s_grid_custom_n = -1;
+            s_grid_learn = 0xFF;
+            s_grid_seen = grid;
+            s_grid_generation = gen;
+        }
+    }
+
     int lib_n = ir_blaster_lib_button_count(s_open_slot);
     int cn = ir_blaster_custom_count(s_open_slot);
     uint8_t st = ir_blaster_learn_status();
@@ -711,6 +724,7 @@ void ui_IrSlotDetail_screen_destroy(void)
     s_grid_lib_n = -1;
     s_grid_custom_n = -1;
     s_grid_learn = 0xFF;
+    s_grid_seen = NULL;
 }
 
 #else /* !CONFIG_IDF_TARGET_ESP32S3 */

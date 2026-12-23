@@ -16,6 +16,8 @@
 
 #include "dynamic_display_api.h"
 #include "screen_flash_store.h"
+#include "screen_transaction.h"
+#include "sdkconfig.h"
 
 #define TAG "DynDisplayAPI"
 
@@ -204,11 +206,14 @@ static void resolve_screen_name(char *dst, size_t dst_len, const char *src)
 
 /* After a PUT/PATCH of the canonical file, drop the SquareLine widget-name
  * twin (HomeScreen.json vs home_screen.json).  No directory listing. */
-/* SPIFFS object path "<area>/<name>.json" is rejected past 56 bytes. */
+/* SPIFFS sees "/<slot>/<area>/<name>.json.tmp" after /spiffs is stripped.
+ * The object name length includes the terminator, so the path must be shorter
+ * than CONFIG_SPIFFS_OBJ_NAME_LEN. A 60-char screen name fits at 96. */
 static bool stored_name_ok(const char *area, const char *name)
 {
     if (!area || !name || !name[0]) return false;
-    return strlen(area) + 1 + strlen(name) + 5 <= 56;
+    size_t n = 1 + 1 + 1 + strlen(area) + 1 + strlen(name) + 5 + 4;
+    return n < CONFIG_SPIFFS_OBJ_NAME_LEN;
 }
 
 #define LISTED_SCREENS 48
@@ -220,6 +225,20 @@ static char (*listed_screen_names(size_t *out_count))[64]
     if (!names) return NULL;
     size_t count = 0;
     if (screen_store_list_screens(names, LISTED_SCREENS, &count) != ESP_OK || count == 0) {
+        free(names);
+        return NULL;
+    }
+    if (out_count) *out_count = count;
+    return names;
+}
+
+static char (*listed_image_names(size_t *out_count))[64]
+{
+    if (out_count) *out_count = 0;
+    char (*names)[64] = calloc(LISTED_SCREENS, 64);
+    if (!names) return NULL;
+    size_t count = 0;
+    if (screen_store_list_images(names, LISTED_SCREENS, &count) != ESP_OK || count == 0) {
         free(names);
         return NULL;
     }
@@ -272,7 +291,9 @@ static esp_err_t info_handler(httpd_req_t *req)
     size_t listed = 0;
     char (*live_names)[64] = listed_screen_names(&listed);
     const size_t screen_count = live_names ? listed : screen_store_default_screen_count();
-    const size_t image_count = screen_store_default_image_count();
+    size_t listed_images = 0;
+    char (*live_images)[64] = listed_image_names(&listed_images);
+    const size_t image_count = live_images ? listed_images : screen_store_default_image_count();
 
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "panel_name", "T3-ESP32");
@@ -300,9 +321,10 @@ static esp_err_t info_handler(httpd_req_t *req)
     cJSON *img_arr = cJSON_CreateArray();
     for (size_t i = 0; i < image_count; i++)
     {
-        const char *name = screen_store_default_image_name(i);
+        const char *name = live_images ? live_images[i] : screen_store_default_image_name(i);
         if (name) cJSON_AddItemToArray(img_arr, cJSON_CreateString(name));
     }
+    free(live_images);
     cJSON_AddItemToObject(root, "images", img_arr);
 
     cJSON_AddNumberToObject(root, "font_count", 10);
@@ -524,7 +546,11 @@ static esp_err_t screens_put_all_handler(httpd_req_t *req)
                 char *json_str = cJSON_PrintUnformatted(json_obj);
                 if (json_str)
                 {
-                    if (screen_store_save_screen(canonical, json_str, strlen(json_str)) == ESP_OK)
+                    if (!screen_txn_is_renderable_screen_json(json_str, strlen(json_str)))
+                    {
+                        failed++;
+                    }
+                    else if (screen_store_save_screen(canonical, json_str, strlen(json_str)) == ESP_OK)
                     {
                         remove_alias_screen_files(canonical);
                         screen_deploy_notify_screen(canonical);
@@ -605,6 +631,13 @@ static esp_err_t single_screen_put_handler(httpd_req_t *req)
             allocated_save_data = cJSON_PrintUnformatted(root);
             save_data = allocated_save_data;
         }
+    }
+
+    if (save_data && !screen_txn_is_renderable_screen_json(save_data, strlen(save_data)))
+    {
+        free(allocated_save_data);
+        cJSON_Delete(root);
+        return send_error(req, 400, "Screen JSON is not renderable");
     }
 
     esp_err_t err = ESP_FAIL;
@@ -770,6 +803,11 @@ static esp_err_t screen_patch_handler(httpd_req_t *req)
 
     if (updated_str)
     {
+        if (!screen_txn_is_renderable_screen_json(updated_str, strlen(updated_str)))
+        {
+            free(updated_str);
+            return send_error(req, 400, "Screen JSON is not renderable");
+        }
         screen_store_save_screen(name, updated_str, strlen(updated_str));
         remove_alias_screen_files(name);
         screen_deploy_notify_screen(name);
@@ -868,6 +906,9 @@ static esp_err_t image_push_handler(httpd_req_t *req)
         return send_error(req, 500, "Failed to store image in flash");
     }
 
+    /* Drop decoded pixels so a replaced bitmap is loaded again. */
+    screen_deploy_notify_images();
+
     char resp[128];
     snprintf(resp, sizeof(resp), "{\"name\":\"%s\",\"status\":\"ok\"}", name);
     return send_json_str(req, resp);
@@ -918,6 +959,7 @@ static esp_err_t image_delete_handler(httpd_req_t *req)
         return send_error(req, 404, "Image not found");
     }
 
+    screen_deploy_notify_images();
     return send_json_str(req, "{\"status\":\"ok\"}");
 }
 

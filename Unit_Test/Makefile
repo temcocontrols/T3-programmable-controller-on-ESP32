@@ -249,8 +249,24 @@ IO_CONTROL_SRCS = src/inputs.c \
 # ================================================================== #
 # Build source lists with path prefixes
 # ================================================================== #
+# Firmware CMake drops SquareLine constructors; JSON UI is ui_json_*.c.
+TEMCO_SCREEN_EXCLUDE = ../main/TemcoScreen/ui.c \
+                       ../main/TemcoScreen/ui_comp_hook.c \
+                       ../main/TemcoScreen/ui_StartUpScreen.c \
+                       ../main/TemcoScreen/ui_HomeScreen.c \
+                       ../main/TemcoScreen/ui_MainMenu.c \
+                       ../main/TemcoScreen/ui_WifiConfig.c \
+                       ../main/TemcoScreen/ui_NetworkConfig.c \
+                       ../main/TemcoScreen/ui_Protocols.c \
+                       ../main/TemcoScreen/ui_Parameters.c \
+                       ../main/TemcoScreen/ui_Time.c \
+                       ../main/TemcoScreen/ui_ScheduleScreen.c \
+                       ../main/TemcoScreen/ui_ScheduleEditScreen.c \
+                       ../main/TemcoScreen/ui_HolidayCalenderScreen.c
+TEMCO_SCREEN_SRCS = $(filter-out $(TEMCO_SCREEN_EXCLUDE), $(wildcard ../main/TemcoScreen/*.c))
+
 APP_SRCS = $(addprefix ../main/, $(MAIN_SRCS)) \
-           $(wildcard ../main/TemcoScreen/*.c) \
+           $(TEMCO_SCREEN_SRCS) \
            $(addprefix ../temco_bacnet/, $(BACNET_SRCS)) \
            $(addprefix ../temco_IO_control/, $(IO_CONTROL_SRCS))
 

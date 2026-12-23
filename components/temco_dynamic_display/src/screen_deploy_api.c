@@ -20,6 +20,7 @@
 #include "screen_flash_store.h"
 #include "screen_transaction.h"
 #include "screen_deploy_api.h"
+#include "sdkconfig.h"
 
 #define TAG "ScreenDeployApi"
 #define PREFIX "/api/eez-device/deploy/"
@@ -33,6 +34,7 @@ static screen_ui_set_mode_fn s_set_mode_fn;
 static screen_ui_goto_fn s_goto_fn;
 static screen_ui_debug_fn s_debug_fn;
 static screen_ui_invalidate_fn s_invalidate_fn;
+static screen_ui_images_fn s_images_fn;
 
 void screen_deploy_set_ui_mode_hook(screen_ui_set_mode_fn set_mode_fn)
 {
@@ -52,6 +54,11 @@ void screen_deploy_set_ui_debug_hook(screen_ui_debug_fn debug_fn)
 void screen_deploy_set_ui_invalidate_hook(screen_ui_invalidate_fn invalidate_fn)
 {
     s_invalidate_fn = invalidate_fn;
+}
+
+void screen_deploy_set_ui_images_hook(screen_ui_images_fn images_fn)
+{
+    s_images_fn = images_fn;
 }
 
 void screen_deploy_set_ui_hooks(screen_ui_status_fn status_fn, screen_ui_apply_fn apply_fn)
@@ -74,6 +81,15 @@ void screen_deploy_notify_screen(const char *name)
     screen_deploy_notify_applied();
 }
 
+void screen_deploy_notify_images(void)
+{
+    if (s_images_fn) {
+        s_images_fn();
+        return;
+    }
+    screen_deploy_notify_applied();
+}
+
 /* ---------- helpers ---------- */
 
 static char *read_body(httpd_req_t *req, size_t *out_len)
@@ -87,16 +103,15 @@ static char *read_body(httpd_req_t *req, size_t *out_len)
         return NULL;
     }
     size_t got = 0;
-    int ret = httpd_req_recv(req, buf, total);
-    if (ret <= 0) {
-        free(buf);
-        return NULL;
-    }
-    got = (size_t)ret;
-    size_t guard = 0;
-    while (got < total && guard++ < 64) {
-        ret = httpd_req_recv(req, buf + got, total - got);
-        if (ret <= 0) break;
+    while (got < total) {
+        int ret = httpd_req_recv(req, buf + got, total - got);
+        if (ret == HTTPD_SOCK_ERR_TIMEOUT) {
+            continue;
+        }
+        if (ret <= 0) {
+            free(buf);
+            return NULL;
+        }
         got += (size_t)ret;
     }
     buf[got] = '\0';
@@ -108,6 +123,10 @@ static esp_err_t send_json(httpd_req_t *req, const char *status, const char *bod
 {
     httpd_resp_set_status(req, status);
     httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
+    httpd_resp_set_hdr(req, "Connection", "close");
     return httpd_resp_sendstr(req, body);
 }
 
@@ -186,13 +205,14 @@ static const char *txn_error_name(screen_txn_error_t e)
     }
 }
 
-/* Measured on the panel: SPIFFS stores "<area>/<name>.json" and rejects
- * anything past 56 bytes with a generic write error. */
+/* SPIFFS sees "/<slot>/<area>/<name>.json.tmp" after /spiffs is stripped.
+ * The object name length includes the terminator, so the path must be shorter
+ * than CONFIG_SPIFFS_OBJ_NAME_LEN. A 60-char screen name fits at 96. */
 static bool stored_name_ok(const char *area, const char *name)
 {
     if (!area || !name || !name[0]) return false;
-    size_t n = strlen(area) + 1 + strlen(name) + 5; /* '/' + ".json" */
-    return n <= 56;
+    size_t n = 1 + 1 + 1 + strlen(area) + 1 + strlen(name) + 5 + 4;
+    return n < CONFIG_SPIFFS_OBJ_NAME_LEN;
 }
 
 /* ---------- GET /storage/capacity ---------- */
@@ -311,7 +331,7 @@ static esp_err_t ui_screen_handler(httpd_req_t *req)
 
     const cJSON *name = cJSON_GetObjectItem(root, "name");
     const char *target = cJSON_IsString(name) ? name->valuestring : NULL;
-    char want[40] = {0};
+    char want[64] = {0};
     if (target) snprintf(want, sizeof(want), "%s", target);
     cJSON_Delete(root);
 

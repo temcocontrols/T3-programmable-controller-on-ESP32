@@ -123,7 +123,7 @@ esp_err_t screen_txn_read_active(const char *area, const char *name, char **out_
     if (out_len) *out_len = 0;
     return ESP_FAIL;
 }
-esp_err_t screen_txn_list_active(const char *area, char names[][32], size_t max_count, size_t *out_count)
+esp_err_t screen_txn_list_active(const char *area, char names[][64], size_t max_count, size_t *out_count)
 {
     (void)area; (void)names; (void)max_count;
     if (out_count) *out_count = 0;
@@ -134,6 +134,7 @@ void screen_deploy_set_ui_mode_hook(void *set_mode_fn) { (void)set_mode_fn; }
 void screen_deploy_set_ui_goto_hook(void *goto_fn) { (void)goto_fn; }
 void screen_deploy_set_ui_debug_hook(void *debug_fn) { (void)debug_fn; }
 void screen_deploy_set_ui_invalidate_hook(void *invalidate_fn) { (void)invalidate_fn; }
+void screen_deploy_set_ui_images_hook(void *images_fn) { (void)images_fn; }
 int PCF_SetDateTime(PCF_DateTime *dt) { (void)dt; return 0; }
 int PCF_SetDateTimeAndSystem(PCF_DateTime *dt)
 {
