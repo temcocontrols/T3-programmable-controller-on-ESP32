@@ -77,23 +77,42 @@ def main():
         return 1
     did = json.loads(txt)["deploy_id"]
 
-    ok = bad = 0
-    t0 = time.time()
-    for area, fn, folder, ext in files:
-        name = fn[: -len(ext)]
-        payload = open(os.path.join(folder, fn), "rb").read()
-        q = urllib.parse.urlencode({"path": area + "/" + name})
-        st, txt = call("PUT", "/api/eez-device/deploy/%s/file?%s" % (did, q), payload)
-        if st == 200 and json.loads(txt)["sha256"] == hashlib.sha256(payload).hexdigest():
-            ok += 1
-        else:
-            bad += 1
-            print("FAILED", area, name, st, txt)
-    print("staged %d ok / %d failed in %.1fs" % (ok, bad, time.time() - t0))
+    committed = False
+    try:
+        ok = bad = 0
+        t0 = time.time()
+        for area, fn, folder, ext in files:
+            name = fn[: -len(ext)]
+            with open(os.path.join(folder, fn), "rb") as f:
+                payload = f.read()
+            q = urllib.parse.urlencode({"path": area + "/" + name})
+            st, txt = call("PUT", "/api/eez-device/deploy/%s/file?%s" % (did, q), payload)
+            if st == 200 and json.loads(txt)["sha256"] == hashlib.sha256(payload).hexdigest():
+                ok += 1
+            else:
+                bad += 1
+                print("FAILED", area, name, st, txt)
+        print("staged %d ok / %d failed in %.1fs" % (ok, bad, time.time() - t0))
+        if bad:
+            return 2
 
-    print("commit:", *call("POST", "/api/eez-device/deploy/%s/commit" % did))
+        st, txt = call("POST", "/api/eez-device/deploy/%s/commit" % did)
+        print("commit:", st, txt)
+        if st != 200:
+            return 2
+        committed = True
+    except (OSError, ValueError, KeyError) as e:
+        print("deployment failed:", e)
+        return 2
+    finally:
+        if not committed:
+            try:
+                print("abort:", *call("POST", "/api/eez-device/deploy/%s/abort" % did))
+            except OSError as e:
+                print("abort failed:", e)
+
     print("status after:", *call("GET", "/api/eez-device/device/status"))
-    return 2 if bad else 0
+    return 0
 
 
 if __name__ == "__main__":

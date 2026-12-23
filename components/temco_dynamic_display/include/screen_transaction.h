@@ -40,6 +40,8 @@ bool screen_txn_is_renderable_screen_json(const char *json, size_t len);
 /* REST PUT/PATCH writes the active slot in place.  Bump revision 0 → 1 so the
  * next boot does not treat those files as factory JSON and overwrite them. */
 esp_err_t screen_txn_note_customized(void);
+/* Same operation, for callers already holding the store lock. */
+esp_err_t screen_txn_note_customized_locked(void);
 
 /* start screen of the last successful commit ("" when unset) */
 const char *screen_txn_start_screen(void);

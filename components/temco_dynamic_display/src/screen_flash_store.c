@@ -540,7 +540,7 @@ static esp_err_t migrate_legacy_files(void)
     esp_err_t err = migrate_legacy_area("screens", &migrated);
     if (err == ESP_OK) err = migrate_legacy_area("images", &migrated);
     if (err != ESP_OK) return err;
-    if (migrated) return screen_txn_note_customized();
+    if (migrated) return screen_txn_note_customized_locked();
     return ESP_OK;
 }
 

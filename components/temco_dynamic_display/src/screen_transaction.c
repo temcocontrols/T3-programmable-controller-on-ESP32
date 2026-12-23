@@ -624,20 +624,19 @@ int screen_txn_revision(void)
     return s_revision;
 }
 
+esp_err_t screen_txn_note_customized_locked(void)
+{
+    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    if (s_revision > 0) return ESP_OK;
+    const char *start = s_start_screen[0] ? s_start_screen : "start_up_screen";
+    ESP_LOGI(TAG, "REST edit: slot %c revision 0 -> 1 (keep live screens across reboot)", s_active);
+    return write_commit(s_active, 1, start);
+}
+
 esp_err_t screen_txn_note_customized(void)
 {
     if (!screen_store_lock()) return ESP_ERR_NO_MEM;
-    if (!s_ready) {
-        screen_store_unlock();
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (s_revision > 0) {
-        screen_store_unlock();
-        return ESP_OK;
-    }
-    const char *start = s_start_screen[0] ? s_start_screen : "start_up_screen";
-    ESP_LOGI(TAG, "REST edit: slot %c revision 0 -> 1 (keep live screens across reboot)", s_active);
-    esp_err_t err = write_commit(s_active, 1, start);
+    esp_err_t err = screen_txn_note_customized_locked();
     screen_store_unlock();
     return err;
 }
