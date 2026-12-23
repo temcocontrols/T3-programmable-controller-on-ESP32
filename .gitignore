@@ -6,3 +6,6 @@ build
 /managed_components
 managed_components/
 /.vs/
+*.o
+/Unit_Test/run_tests
+/Unit_Test/run_tests.exe
