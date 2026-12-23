@@ -1379,7 +1379,7 @@ esp_err_t save_point_info(uint8_t point_type)
 	{
 		//if(loop == point_type)
 		{
-			uint8_t *tempbuf = NULL;
+			void *tempbuf = NULL;
 			ptr_flash.table = loop;
 			ptr_flash.len = Flash_Position[loop].len;
 
@@ -1409,9 +1409,9 @@ esp_err_t save_point_info(uint8_t point_type)
 				}
 			}
 			else
-				tempbuf = (uint8_t*)malloc(ptr_flash.len);
+				tempbuf = malloc(ptr_flash.len);
 #else
-			tempbuf = (uint8_t*)malloc(ptr_flash.len);
+			tempbuf = malloc(ptr_flash.len);
 #endif
 			switch(loop)
 			{
@@ -2068,7 +2068,7 @@ void read_point_info(void)
 	U8_T loop,i;
 	U8_T page;
 	uint8_t  err = 0xff;
-	uint8_t *tempbuf = NULL;
+	void *tempbuf = NULL;
 	uint8_t apply_defaults = 0;
 
 	for(loop = 0;loop < MAX_POINT_TYPE;loop++)
@@ -2119,11 +2119,11 @@ void read_point_info(void)
 		}
 		else
 		{
-			tempbuf = (uint8_t*)malloc(Flash_Position[loop].len);
+			tempbuf = malloc(Flash_Position[loop].len);
 
 		}
 #else
-		tempbuf = (uint8_t*)malloc(Flash_Position[loop].len);
+		tempbuf = malloc(Flash_Position[loop].len);
 #endif
 
 		err = esp_partition_read(partition, Flash_Position[loop].addr, tempbuf, Flash_Position[loop].len);

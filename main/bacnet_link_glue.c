@@ -3,12 +3,14 @@
  */
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include "esp_attr.h"
 #include "nvs.h"
 #include "user_data.h"
 #include "flash.h"
 
+#define DEFAULT_FILTER 5
 
 /* IDF bacnet builds with NEW_IO=1, so inputs/outputs/vars live in the app.
  * Do not redefine wireguard_point / gsm_status_point / mqtt_point / snmp_point
@@ -22,6 +24,45 @@ EXT_RAM_BSS_ATTR Str_variable_point vars[MAX_VARS + 12];
 
 uint8_t flag_receive_rmbp;
 
+/* Moved here from temco_bacnet (removed in 4b89d01 sync); used after bind. */
+void init_bound_io_defaults(void)
+{
+	uint16_t i;
+
+	for (i = 0; i < MAX_INS; i++) {
+		Str_in_point *pin = &inputs[i];
+		memset(pin, 0, sizeof(*pin));
+		pin->filter = DEFAULT_FILTER;
+		pin->control = 1;
+		pin->digital_analog = 1;
+		pin->calibration_sign = 1;
+		snprintf((char *)pin->description, sizeof(pin->description), "IN %d", (int)(i + 1));
+		snprintf((char *)pin->label, sizeof(pin->label), "IN%d", (int)(i + 1));
+	}
+
+	for (i = 0; i < MAX_OUTS; i++) {
+		Str_out_point *pout = &outputs[i];
+		memset(pout, 0, sizeof(*pout));
+		if (i < 12) {
+			pout->range = 1;
+			pout->digital_analog = 0;
+		} else if (i < 24) {
+			pout->range = 4;
+			pout->digital_analog = 1;
+		}
+		snprintf((char *)pout->description, sizeof(pout->description), "OUT%d", (int)(i + 1));
+		snprintf((char *)pout->label, sizeof(pout->label), "OUT%d", (int)(i + 1));
+	}
+
+	for (i = 0; i < MAX_VARS; i++) {
+		Str_variable_point *pvar = &vars[i];
+		memset(pvar, 0, sizeof(*pvar));
+		pvar->digital_analog = 1;
+		pvar->unused = 2;
+		snprintf((char *)pvar->description, sizeof(pvar->description), "VAR%d", (int)(i + 1));
+		snprintf((char *)pvar->label, sizeof(pvar->label), "VAR%d", (int)(i + 1));
+	}
+}
 
 /*
  * Bind the BACnet pointers to the app arrays before BACnet initialization.
