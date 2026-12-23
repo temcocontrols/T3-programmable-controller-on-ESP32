@@ -2720,12 +2720,9 @@ static void prewarm_service(void)
 /* ---------- fallback watchdog ---------- */
 
 /* JSON rendering runs inside the LVGL task, so a hang there cannot be unwound
- * from inside it.  This timer runs on the esp_timer task: if the renderer loop
- * has not run for WATCHDOG_STALL_MS it reboots, and only the *second* stall in a
- * row switches the unit permanently to the compiled UI (a one-off slow rebuild
- * must not silently override the user's "auto"/"json" choice).  The threshold is
- * far above the slowest screen build (~7 s) and the check only arms once the UI
- * is fully booted and prewarmed. */
+ * from inside it. This timer runs on the esp_timer task and restarts the device
+ * after WATCHDOG_STALL_MS without changing the saved UI mode. The check only
+ * arms once the UI is fully booted and prewarmed. */
 #define WATCHDOG_STALL_MS 30000
 #define BOOT_FAIL_LIMIT 3
 #define STALL_LIMIT 2

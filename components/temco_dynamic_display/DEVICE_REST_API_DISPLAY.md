@@ -387,13 +387,14 @@ derived from the compiled SquareLine sources, never hand-written (`DefaultImages
 the exported image assets and are not generated):
 
 ```bash
+python tools/extract_ui_runtime.py                     # refresh runtime handlers and globals
 python tools/gen_json_from_c.py --all --check --diff   # report drift against ui_*.c
 python tools/gen_json_from_c.py --all --write         # regenerate the defaults
 python tools/gen_ui_json_bind.py                      # refresh the name -> ui_*/uic_* table
 python tools/gen_ui_json_events.py                     # refresh handler + input-rule tables
 ```
 
-Run those three generators whenever `main/TemcoScreen/ui_*.c` changes. `ddns_screen` and
+Run the extractor and the three generators whenever `main/TemcoScreen/ui_*.c` changes. `ddns_screen` and
 `wireguard_screen` are listed as *procedural*: `ui_RemoteAccess.c` builds them with local
 variables, so there is no static design to derive and their JSON stays hand-maintained.
 
@@ -458,17 +459,22 @@ LVGL rules the audit encodes, which are easy to get wrong in a JSON screen:
 | POST | `/api/eez-device/deploy/{id}/commit` | — | swap the slot; returns revision + slot + counts |
 | POST | `/api/eez-device/reset-defaults` | — | wipe both slots and reseed from the firmware image |
 
-**Which UI the panel draws.** `auto` is the factory default: the compiled
-`ui_*.c` screens until something has been deployed (screen-set revision > 0),
-then the deployed JSON, and back to compiled after `reset-defaults` (revision 0).
-`{"mode":"json"}` / `{"mode":"compiled"}` force one UI and survive reboots.
+**Which UI the panel draws.** `auto` is the factory default and, like `json`,
+draws the active JSON screen set, including the revision-0 defaults after
+`reset-defaults`. The selected mode persists in NVS. `compiled` displays only a
+placeholder: the SquareLine screen constructors are not included in the firmware.
+Devices retaining `compiled` from older firmware must be switched to `auto` or
+`json` through the API.
 
-**Fallbacks — the compiled screens are never deleted, so there is no blank
-panel:** a failing start screen leaves them in place, a failing navigation keeps
-the current screen, three consecutive failed boots persist `compiled`, and a
-JSON renderer that stops servicing the LVGL loop for 20 s is rebooted into
-`compiled` by an independent `esp_timer` watchdog (`mode_failed: true` reports
-either case).
+**Recovery limits.** A failed start screen displays a placeholder and is retried
+once per second; a failed navigation keeps the current screen. Reload or image
+refresh failures also display a placeholder. Three failed start attempts set
+`mode_failed` in the running process, but do not switch or persist a fallback
+mode. Once boot and prewarming complete, an independent `esp_timer` watchdog
+restarts the device if the JSON renderer is unserviced for 30 seconds; it does
+not persist a different mode, and its in-memory failure flag does not survive
+the restart. There is no functional compiled recovery UI: repair or redeploy the
+JSON through the API, or use `reset-defaults` to restore the firmware defaults.
 
 ## Delta patch semantics (dot-path)
 

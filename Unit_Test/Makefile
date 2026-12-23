@@ -83,7 +83,8 @@ TEST_SRCS = test_runner.c \
             test_math_drivers.c \
             test_bacnet_objects.c \
             test_system_data.c \
-            test_extra_apis.c
+            test_extra_apis.c \
+            test_ui_network.c
 
 # Mock Source Files
 MOCK_SRCS = mocks/mock_freertos.c \

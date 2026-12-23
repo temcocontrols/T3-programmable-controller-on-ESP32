@@ -51,6 +51,7 @@ extern void test_device_properties(void);
 extern void test_local_points_database(void);
 extern void test_remote_and_network_points_database(void);
 extern void test_extra_apis_suite(void);
+extern void test_network_checkbox_bridge(void);
 
 #include "define.h"
 #include "controls.h"
@@ -162,6 +163,8 @@ int main(void)
 
     // 10. Automatically Generated Extra APIs Verification
     RUN_TEST(test_extra_apis_suite);
+
+    RUN_TEST(test_network_checkbox_bridge);
 
     return UNITY_END();
 }

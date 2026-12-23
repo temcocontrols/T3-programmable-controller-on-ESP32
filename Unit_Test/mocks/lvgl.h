@@ -138,6 +138,9 @@ typedef enum {
 typedef struct _lv_obj_t {
     struct _lv_obj_t *parent;
     void *user_data;
+    uint32_t test_flags;
+    uint32_t test_state;
+    int test_opa;
 } lv_obj_t;
 
 typedef struct lv_display lv_display_t;
@@ -210,6 +213,14 @@ typedef enum {
     LV_EVENT_SCREEN_LOAD_START,
     LV_EVENT_DELETE,
 } lv_event_code_t;
+
+struct lv_event {
+    lv_event_code_t code;
+    lv_obj_t *target;
+};
+
+extern lv_obj_t **mock_lvgl_tracked_objects;
+extern size_t mock_lvgl_tracked_count;
 
 typedef struct {
     int16_t year;

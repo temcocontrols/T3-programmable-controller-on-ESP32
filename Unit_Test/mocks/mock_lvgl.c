@@ -8,6 +8,16 @@ static lv_theme_t* dummy_theme = (lv_theme_t*)1;
 static lv_timer_t* dummy_timer = (lv_timer_t*)1;
 static lv_calendar_date_t dummy_date = {0};
 
+lv_obj_t **mock_lvgl_tracked_objects;
+size_t mock_lvgl_tracked_count;
+
+static bool is_tracked(const lv_obj_t *obj)
+{
+    for (size_t i = 0; i < mock_lvgl_tracked_count; i++)
+        if (mock_lvgl_tracked_objects[i] == obj) return true;
+    return false;
+}
+
 const lv_font_t lv_font_montserrat_10 = {0};
 const lv_font_t lv_font_montserrat_12 = {0};
 const lv_font_t lv_font_montserrat_14 = {0};
@@ -76,12 +86,12 @@ bool lv_obj_check_type(const lv_obj_t *obj, const lv_obj_class_t *class_p) { (vo
 lv_group_t *lv_obj_get_group(const lv_obj_t *obj) { (void)obj; return NULL; }
 void lv_group_remove_obj(lv_obj_t *obj) { (void)obj; }
 lv_obj_t *lv_display_get_layer_bottom(lv_display_t *disp) { (void)disp; return &dummy_obj; }
-void lv_obj_add_flag(lv_obj_t *obj, uint32_t flag) { (void)obj; (void)flag; }
+void lv_obj_add_flag(lv_obj_t *obj, uint32_t flag) { if (is_tracked(obj)) obj->test_flags |= flag; }
 void lv_obj_clear_flag(lv_obj_t *obj, uint32_t flag) { (void)obj; (void)flag; }
 bool lv_obj_has_flag(const lv_obj_t *obj, uint32_t flag) { (void)obj; (void)flag; return false; }
-void lv_obj_remove_flag(lv_obj_t *obj, uint32_t flag) { (void)obj; (void)flag; }
-void lv_obj_add_state(lv_obj_t *obj, uint32_t state) { (void)obj; (void)state; }
-void lv_obj_clear_state(lv_obj_t *obj, uint32_t state) { (void)obj; (void)state; }
+void lv_obj_remove_flag(lv_obj_t *obj, uint32_t flag) { if (is_tracked(obj)) obj->test_flags &= ~flag; }
+void lv_obj_add_state(lv_obj_t *obj, uint32_t state) { if (is_tracked(obj)) obj->test_state |= state; }
+void lv_obj_clear_state(lv_obj_t *obj, uint32_t state) { if (is_tracked(obj)) obj->test_state &= ~state; }
 bool lv_obj_has_state(const lv_obj_t *obj, uint32_t state) { (void)obj; (void)state; return false; }
 void lv_obj_remove_state(lv_obj_t *obj, uint32_t state) { (void)obj; (void)state; }
 void lv_obj_remove_style_all(lv_obj_t *obj) { (void)obj; }
@@ -107,7 +117,7 @@ void lv_obj_set_style_text_align(lv_obj_t *obj, int value, uint32_t selector) { 
 void lv_obj_set_style_text_opa(lv_obj_t *obj, int value, uint32_t selector) { (void)obj; (void)value; (void)selector; }
 void lv_obj_set_style_text_letter_space(lv_obj_t *obj, lv_coord_t value, uint32_t selector) { (void)obj; (void)value; (void)selector; }
 void lv_obj_set_style_text_line_space(lv_obj_t *obj, lv_coord_t value, uint32_t selector) { (void)obj; (void)value; (void)selector; }
-void lv_obj_set_style_opa(lv_obj_t *obj, int value, uint32_t selector) { (void)obj; (void)value; (void)selector; }
+void lv_obj_set_style_opa(lv_obj_t *obj, int value, uint32_t selector) { (void)selector; if (is_tracked(obj)) obj->test_opa = value; }
 void lv_obj_set_style_arc_color(lv_obj_t *obj, lv_color_t value, uint32_t selector) { (void)obj; (void)value; (void)selector; }
 void lv_obj_set_style_arc_width(lv_obj_t *obj, lv_coord_t value, uint32_t selector) { (void)obj; (void)value; (void)selector; }
 void lv_obj_set_style_arc_opa(lv_obj_t *obj, int value, uint32_t selector) { (void)obj; (void)value; (void)selector; }
@@ -240,8 +250,8 @@ void lv_screen_load_anim(lv_obj_t *scr, lv_screen_load_anim_t anim_type, uint32_
 
 void lv_obj_add_event_cb(lv_obj_t *obj, void (*event_cb)(lv_event_t *), lv_event_code_t filter, void *user_data) { (void)obj; (void)event_cb; (void)filter; (void)user_data; }
 void lv_obj_send_event(lv_obj_t *obj, lv_event_code_t code, void *param) { (void)obj; (void)code; (void)param; }
-lv_event_code_t lv_event_get_code(lv_event_t *e) { (void)e; return 0; }
-lv_obj_t *lv_event_get_target(lv_event_t *e) { (void)e; return &dummy_obj; }
+lv_event_code_t lv_event_get_code(lv_event_t *e) { return e ? e->code : 0; }
+lv_obj_t *lv_event_get_target(lv_event_t *e) { return e ? e->target : &dummy_obj; }
 lv_obj_t *lv_event_get_current_target(lv_event_t *e) { (void)e; return &dummy_obj; }
 void *lv_event_get_user_data(lv_event_t *e) { (void)e; return NULL; }
 
