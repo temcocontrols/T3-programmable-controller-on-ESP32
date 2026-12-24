@@ -28,7 +28,7 @@
 
 #include "stdint.h"
 
-#if defined(ESP_PLATFORM)
+#if defined(ESP_PLATFORM) || defined(LWIP_SOCKETS_H) || defined(__linux__) || defined(_WIN32)
 #include "lwip/sockets.h"
 #else
 
