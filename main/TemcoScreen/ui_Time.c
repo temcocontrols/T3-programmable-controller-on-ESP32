@@ -4,6 +4,7 @@
 // Project name: TemcoProject
 
 #include "ui.h"
+#include "ui_json_render.h"
 
 lv_obj_t * ui_Time = NULL;
 lv_obj_t * ui_ChangeConfigTitle3 = NULL;
@@ -133,7 +134,10 @@ void ui_event_TimeSyncSetupUpdateBtn(lv_event_t * e)
 
     if(event_code == LV_EVENT_CLICKED) {
         TimeSyncUpdateFunc(e);
-        _ui_screen_change(&ui_MainMenu, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 1000, 100, &ui_MainMenu_screen_init);
+        /* time.json declares CLICKED -> main_menu itself, so navigating here as
+         * well would run the same transition twice under the JSON UI. */
+        if(!ui_json_render_active())
+            _ui_screen_change(&ui_MainMenu, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 1000, 100, &ui_MainMenu_screen_init);
     }
 }
 
@@ -184,6 +188,26 @@ void set_sync_pc_fields_editable(bool enable)
     }
 }
 
+/* Both checkboxes edit the same one-of-two choice, so the whole behaviour lives
+ * here rather than in the event plumbing.  The JSON renderer needs it too: its
+ * bridge only forwards the functions listed in ui_json_events.c, and by the time
+ * it fires, ui_SyncLocalPcCheckbox(2) have been rebound to the runtime-built
+ * widgets (ui_json_bind.c), so this operates on whatever is on screen. */
+static void time_sync_apply(bool sync_with_pc)
+{
+    if(sync_with_pc)  // Sync with Local PC
+    {
+        lv_obj_add_state(ui_SyncLocalPcCheckbox, LV_STATE_CHECKED);
+        lv_obj_clear_state(ui_SyncLocalPcCheckbox2, LV_STATE_CHECKED);
+    }
+    else              // Sync with Time Server
+    {
+        lv_obj_add_state(ui_SyncLocalPcCheckbox2, LV_STATE_CHECKED);
+        lv_obj_clear_state(ui_SyncLocalPcCheckbox, LV_STATE_CHECKED);
+    }
+    set_sync_pc_fields_editable(sync_with_pc);
+}
+
 static void sync_mode_checkbox_cb(lv_event_t * e)
 {
     lv_event_code_t code = lv_event_get_code(e);
@@ -191,18 +215,21 @@ static void sync_mode_checkbox_cb(lv_event_t * e)
 
     lv_obj_t * clicked = lv_event_get_target(e);
 
-    if(clicked == ui_SyncLocalPcCheckbox)        // Sync with Local PC
-    {
-        lv_obj_add_state(ui_SyncLocalPcCheckbox, LV_STATE_CHECKED);
-        lv_obj_clear_state(ui_SyncLocalPcCheckbox2, LV_STATE_CHECKED);
-        set_sync_pc_fields_editable(true);   // enable panel1, dim panel3
-    }
-    else if(clicked == ui_SyncLocalPcCheckbox2)  // Sync with Time Server
-    {
-        lv_obj_add_state(ui_SyncLocalPcCheckbox2, LV_STATE_CHECKED);
-        lv_obj_clear_state(ui_SyncLocalPcCheckbox, LV_STATE_CHECKED);
-        set_sync_pc_fields_editable(false);  // dim panel1, enable panel3
-    }
+    if(clicked == ui_SyncLocalPcCheckbox)
+        time_sync_apply(true);
+    else if(clicked == ui_SyncLocalPcCheckbox2)
+        time_sync_apply(false);
+}
+
+/* JSON-bridge entry points; registered in ui_json_events.c. */
+void ui_event_SyncLocalPcCheckbox(lv_event_t * e)
+{
+    if(lv_event_get_code(e) == LV_EVENT_VALUE_CHANGED) time_sync_apply(true);
+}
+
+void ui_event_SyncLocalPcCheckbox2(lv_event_t * e)
+{
+    if(lv_event_get_code(e) == LV_EVENT_VALUE_CHANGED) time_sync_apply(false);
 }
 // build funtions
 

@@ -113,6 +113,16 @@ static void ip_mode_checkbox_cb(lv_event_t * e)
     }
 }
 
+void ui_event_Checkbox3(lv_event_t * e)
+{
+    ip_mode_checkbox_cb(e);
+}
+
+void ui_event_Checkbox2(lv_event_t * e)
+{
+    ip_mode_checkbox_cb(e);
+}
+
 void ui_event_IPoct_generic(lv_event_t * e)
 {
     lv_event_code_t event_code = lv_event_get_code(e);

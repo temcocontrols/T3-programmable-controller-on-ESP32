@@ -33,6 +33,7 @@
 #include "store.h"
 #include "i2c_task.h"
 
+#include "ui_json_render.h"
 
 #include "rtc.h"
 
@@ -113,6 +114,13 @@ static void lv_refresh_Time_Data(void);
 static void lv_refresh_Parameters_Data(void);
 static void lv_refresh_calender_Data(void);
 
+/* Remote-access screens are written by hand in ui_RemoteAccess.c and are not
+ * part of the SquareLine header. */
+extern lv_obj_t *ui_WireGuardScreen;
+extern lv_obj_t *ui_DdnsScreen;
+void ui_refresh_WireGuardScreen_Data(void);
+void ui_refresh_DdnsScreen_Data(void);
+
 /* Forward declarations of static helper functions to update specific UI components */
 static void ui_update_temperature(float temp);
 static void ui_update_humidity(uint8_t humidity);
@@ -144,16 +152,20 @@ static bool param_table_range_is_valid(param_table_type_t type, uint8_t digital_
 
 extern void Sync_timestamp(S16_T newTZ,S16_T oldTZ,S8_T newDLS,S8_T oldDLS);
 
+/* One entry per option of ui_Dropdown4 (and per option of "Dropdown4" in
+ * DefaultScreens/time.json), in the same order: minutes east of UTC.
+ * Keep this in step with the dropdown — a missing entry shifts every later
+ * selection by one slot, so the stored offset no longer matches the label. */
 int16_t tz_offset_table[] =
 {
     -1200, -1100, -1000, -900,
     -800, -700, -600, -500,
-    -400, -300, -200, -100,
+    -400, -350, -300, -200, -100,
     0,
     100, 200, 300, 350,
     400, 450, 500, 550, 575,
     600, 650, 700, 800,
-    900, 950, 1000, 1100, 1200
+    900, 950, 1000, 1100, 1200, 1300
 };
 /**
  * @brief Initializes user parameters by linking them to the appropriate data points
@@ -233,13 +245,24 @@ void lv_Lcd_UpdateData(void)
         last_update_time = xTaskGetTickCount();
 
         lv_obj_t * current_Screen = lv_screen_active();
-        static lv_obj_t * prv_Screen = NULL;
 
-        if(current_Screen != prv_Screen)
+        /* When the JSON UI drives the display the active screen is a runtime
+         * object, which never matches the compiled screen pointers below.
+         * Ask the renderer which compiled screen it stands in for so every
+         * per-screen refresh (live values, WiFi scan, clock…) still runs. */
+        current_Screen = ui_json_render_compiled_screen(current_Screen);
+
+        static lv_obj_t * prv_Screen = NULL;
+        static uint32_t previous_screen_generation = 0;
+        uint32_t screen_generation = ui_json_render_generation();
+
+        if(current_Screen != prv_Screen ||
+           screen_generation != previous_screen_generation)
         {
             isScreenChanged = true;
             ESP_LOGI(TAG, "Screen changed: %p -> %p", prv_Screen, current_Screen);
             prv_Screen = current_Screen;
+            previous_screen_generation = screen_generation;
         }
         else
         {
@@ -276,6 +299,22 @@ void lv_Lcd_UpdateData(void)
         else if(current_Screen == ui_Parameters)
         {
             lv_refresh_Parameters_Data();
+        }
+        else if(current_Screen == ui_WireGuardScreen)
+        {
+            /* only on entry: the fields are editable and must not be refreshed
+             * from the register while the user is typing */
+            if(isScreenChanged)
+            {
+                ui_refresh_WireGuardScreen_Data();
+            }
+        }
+        else if(current_Screen == ui_DdnsScreen)
+        {
+            if(isScreenChanged)
+            {
+                ui_refresh_DdnsScreen_Data();
+            }
         }
         else if(current_Screen == ui_HolidayCalenderScreen)
         {
@@ -818,13 +857,16 @@ static void lv_refresh_WifiConfig_Data(void)
 {
     if(isScreenChanged == true)
     {
-        if(SSID_Info.MANUEL_EN == 1)
+        if(UI_OBJ_READY(ui_WifiEnSw))
         {
-            lv_obj_add_state(ui_WifiEnSw, LV_STATE_CHECKED);
-        }
-        else
-        {
-            lv_obj_clear_state(ui_WifiEnSw, LV_STATE_CHECKED);
+            if(SSID_Info.MANUEL_EN == 1)
+            {
+                lv_obj_add_state(ui_WifiEnSw, LV_STATE_CHECKED);
+            }
+            else
+            {
+                lv_obj_clear_state(ui_WifiEnSw, LV_STATE_CHECKED);
+            }
         }
 
         if(UI_OBJ_READY(ui_PasswordText))
@@ -2423,7 +2465,8 @@ void Event_Cb_SetSetpointValue(lv_event_t * e)
  */
 void Event_Cb_WifiEn(lv_event_t * e)
 {
-    uint8_t enabled = lv_obj_has_state(ui_WifiEnSw, LV_STATE_CHECKED) ? 1 : 0;
+    uint8_t enabled = (UI_OBJ_READY(ui_WifiEnSw) &&
+                       lv_obj_has_state(ui_WifiEnSw, LV_STATE_CHECKED)) ? 1 : 0;
 
     (void)e;
     ESP_LOGI(TAG, "WiFi Enable Switch %s", enabled ? "on" : "off");
@@ -3081,7 +3124,39 @@ void Event_Cb_TimeSyncUpdateFunc(lv_event_t * e)
             S16_T oldTZ = timezone;
             timezone = newTZ;   // update stored timezone
             Sync_timestamp(newTZ, oldTZ, 0, 0);
+            /* 16-bit on purpose: flash.c reads this key back with nvs_get_u16,
+             * so a uint8 (or int16) store would make the read fail with a type
+             * mismatch and the timezone would revert on the next boot. */
+            esp_err_t tz_err = save_uint16_to_flash(FLASH_TIME_ZONE, (uint16_t)timezone);
+            ESP_LOGI(TAG, "TZ update: index=%u old=%d new=%d save=%s",
+                     (unsigned)index, (int)oldTZ, (int)newTZ, esp_err_to_name(tz_err));
         }
+        else
+        {
+            ESP_LOGI(TAG, "TZ update: index=%u already %d", (unsigned)index, (int)timezone);
+        }
+    }
+
+    /* Persist the sync-mode choice.  Mirrors dealwith_write_setting() in
+     * modbus.c, which is the path a Modbus write takes.  The guard must be the
+     * value the screen is showing (Setting_Info), not Modbus: the two can
+     * disagree, and comparing against Modbus silently skipped the write, which
+     * is why the selection was lost on re-entry. */
+    U8_T want_pc = lv_obj_has_state(ui_SyncLocalPcCheckbox, LV_STATE_CHECKED) ? 1 : 0;
+    U8_T was_pc  = Setting_Info.reg.en_time_sync_with_pc ? 1 : 0;
+
+    Setting_Info.reg.en_time_sync_with_pc = want_pc;
+    Setting_Info.reg.update_time_sync_pc = 1;
+    Modbus.en_time_sync_with_pc = want_pc;
+    esp_err_t sm_err = save_uint8_to_flash(FLASH_EN_TIME_SYNC_PC, want_pc);
+    ESP_LOGI(TAG, "SYNC update: want_pc=%u was_pc=%u save=%s",
+             (unsigned)want_pc, (unsigned)was_pc, esp_err_to_name(sm_err));
+
+    if(was_pc != want_pc)
+    {
+        flag_Update_Sntp = 0;
+        Update_Sntp_Retry = 0;
+        count_sntp = 0;
     }
 }
 

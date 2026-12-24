@@ -5,6 +5,7 @@
 
 #include "ui.h"
 #include "ui_helpers.h"
+#include "ui_json_render.h"
 
 ///////////////////// VARIABLES ////////////////////
 lv_anim_t * StartName_Animation(lv_obj_t * TargetObject, int delay);
@@ -26,6 +27,7 @@ lv_obj_t * ui____initial_actions0;
 ///////////////////// ANIMATIONS ////////////////////
 lv_anim_t * StartName_Animation(lv_obj_t * TargetObject, int delay)
 {
+    if(ui_json_render_active()) return NULL;
     lv_anim_t * out_anim;
     ui_anim_user_data_t * PropertyAnimation_0_user_data = lv_malloc(sizeof(ui_anim_user_data_t));
     PropertyAnimation_0_user_data->target = TargetObject;
@@ -51,6 +53,7 @@ lv_anim_t * StartName_Animation(lv_obj_t * TargetObject, int delay)
 }
 lv_anim_t * InitAnimation_Animation(lv_obj_t * TargetObject, int delay)
 {
+    if(ui_json_render_active()) return NULL;
     lv_anim_t * out_anim;
     ui_anim_user_data_t * PropertyAnimation_0_user_data = lv_malloc(sizeof(ui_anim_user_data_t));
     PropertyAnimation_0_user_data->target = TargetObject;
@@ -76,6 +79,7 @@ lv_anim_t * InitAnimation_Animation(lv_obj_t * TargetObject, int delay)
 }
 lv_anim_t * ShowItem_Animation(lv_obj_t * TargetObject, int delay)
 {
+    if(ui_json_render_active()) return NULL;
     lv_anim_t * out_anim;
     ui_anim_user_data_t * PropertyAnimation_0_user_data = lv_malloc(sizeof(ui_anim_user_data_t));
     PropertyAnimation_0_user_data->target = TargetObject;
@@ -139,6 +143,7 @@ lv_anim_t * ShowItem_Animation(lv_obj_t * TargetObject, int delay)
 }
 lv_anim_t * LeftInItem_Animation(lv_obj_t * TargetObject, int delay)
 {
+    if(ui_json_render_active()) return NULL;
     lv_anim_t * out_anim;
     ui_anim_user_data_t * PropertyAnimation_0_user_data = lv_malloc(sizeof(ui_anim_user_data_t));
     PropertyAnimation_0_user_data->target = TargetObject;
@@ -183,6 +188,7 @@ lv_anim_t * LeftInItem_Animation(lv_obj_t * TargetObject, int delay)
 }
 lv_anim_t * RightIn_Animation(lv_obj_t * TargetObject, int delay)
 {
+    if(ui_json_render_active()) return NULL;
     lv_anim_t * out_anim;
     ui_anim_user_data_t * PropertyAnimation_0_user_data = lv_malloc(sizeof(ui_anim_user_data_t));
     PropertyAnimation_0_user_data->target = TargetObject;

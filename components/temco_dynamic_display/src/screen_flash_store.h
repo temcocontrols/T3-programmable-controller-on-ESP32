@@ -17,9 +17,25 @@ extern "C" {
 esp_err_t screen_store_init(void);
 
 /**
+ * @brief Mount the storage without seeding (fast: safe to call before starting
+ *        the REST server).
+ */
+esp_err_t screen_store_mount(void);
+
+/**
+ * @brief Seed embedded defaults for any missing file (slow: validating every
+ *        embedded screen/image takes seconds).
+ */
+esp_err_t screen_store_seed_defaults(void);
+
+/**
  * @brief Check if SPIFFS storage is mounted and initialized.
  */
 bool screen_store_is_ready(void);
+
+/* Serialize transaction reads with mounting and formatting the store. */
+bool screen_store_lock(void);
+void screen_store_unlock(void);
 
 /**
  * @brief Read single screen JSON content.
@@ -73,6 +89,12 @@ esp_err_t screen_store_save_image(const char *name, const char *json_payload);
 esp_err_t screen_store_get_image(const char *name, char **out_buf, size_t *out_size);
 esp_err_t screen_store_delete_image(const char *name);
 esp_err_t screen_store_list_images(char names[][64], size_t max_count, size_t *out_count);
+
+/* Firmware-bundled catalog.  Safe on the HTTP task: no SPIFFS, no large stack. */
+size_t screen_store_default_screen_count(void);
+const char *screen_store_default_screen_name(size_t index);
+size_t screen_store_default_image_count(void);
+const char *screen_store_default_image_name(size_t index);
 
 #ifdef __cplusplus
 }

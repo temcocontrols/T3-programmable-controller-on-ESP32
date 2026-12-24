@@ -3,20 +3,23 @@
 #include <strings.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <ctype.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_http_server.h"
+#include "screen_deploy_api.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_heap_caps.h"
 #include "cJSON.h"
 
 #include "dynamic_display_api.h"
 #include "screen_flash_store.h"
+#include "screen_transaction.h"
+#include "sdkconfig.h"
 
 #define TAG "DynDisplayAPI"
-#define MAX_SCREENS_LIST 32
-#define MAX_IMAGES_LIST 64
 
 static httpd_handle_t s_server = NULL;
 static bool s_started = false;
@@ -50,6 +53,15 @@ static esp_err_t send_error(httpd_req_t *req, int status_code, const char *messa
     } else if (status_code == 503)
     {
         httpd_resp_set_status(req, "503 Service Unavailable");
+    } else if (status_code == 409)
+    {
+        httpd_resp_set_status(req, "409 Conflict");
+    } else if (status_code == 413)
+    {
+        httpd_resp_set_status(req, "413 Payload Too Large");
+    } else if (status_code == 422)
+    {
+        httpd_resp_set_status(req, "422 Unprocessable Entity");
     }
     else
     {
@@ -159,6 +171,8 @@ static const screen_slot_t k_screen_slots[] = {
     {"holiday_calender_screen", "HolidayCalenderScreen"},
     {"wireguard_screen", "WireGuardScreen"},
     {"ddns_screen", "DdnsScreen"},
+    {"ir_blaster_screen", "IrBlaster"},
+    {"ir_slot_detail_screen", "IrSlotDetail"},
 };
 
 static const size_t k_screen_slot_count = sizeof(k_screen_slots) / sizeof(k_screen_slots[0]);
@@ -190,73 +204,80 @@ static void resolve_screen_name(char *dst, size_t dst_len, const char *src)
     dst[dst_len - 1] = '\0';
 }
 
-static int screen_slot_index(const char *canonical)
+/* After a PUT/PATCH of the canonical file, drop the SquareLine widget-name
+ * twin (HomeScreen.json vs home_screen.json).  No directory listing. */
+/* SPIFFS sees "/<slot>/<area>/<name>.json.tmp" after /spiffs is stripped.
+ * The object name length includes the terminator, so the path must be shorter
+ * than CONFIG_SPIFFS_OBJ_NAME_LEN. A 60-char screen name fits at 96. */
+static bool stored_name_ok(const char *area, const char *name)
 {
-    for (size_t i = 0; i < k_screen_slot_count; i++) {
-        if (strcmp(canonical, k_screen_slots[i].canonical) == 0) {
-            return (int)i;
+    if (!area || !name || !name[0]) return false;
+    size_t n = 1 + 1 + 1 + strlen(area) + 1 + strlen(name) + 5 + 4;
+    return n < CONFIG_SPIFFS_OBJ_NAME_LEN;
+}
+
+#define LISTED_SCREENS 48
+
+static char (*listed_screen_names(size_t *out_count))[64]
+{
+    if (out_count) *out_count = 0;
+    char (*names)[64] = calloc(LISTED_SCREENS, 64);
+    if (!names) return NULL;
+    size_t count = 0;
+    if (screen_store_list_screens(names, LISTED_SCREENS, &count) != ESP_OK || count == 0) {
+        free(names);
+        return NULL;
+    }
+    if (out_count) *out_count = count;
+    return names;
+}
+
+static char (*listed_image_names(size_t *out_count))[64]
+{
+    if (out_count) *out_count = 0;
+    char (*names)[64] = calloc(LISTED_SCREENS, 64);
+    if (!names) return NULL;
+    size_t count = 0;
+    if (screen_store_list_images(names, LISTED_SCREENS, &count) != ESP_OK || count == 0) {
+        free(names);
+        return NULL;
+    }
+    if (out_count) *out_count = count;
+    return names;
+}
+
+static bool image_still_used(const char *name)
+{
+    if (!name || !name[0]) return false;
+    size_t count = 0;
+    char (*names)[64] = listed_screen_names(&count);
+    if (!names) return false;
+
+    char needle[96];
+    snprintf(needle, sizeof(needle), "\"%s\"", name);
+    bool used = false;
+    for (size_t i = 0; i < count && !used; i++) {
+        char *buf = NULL;
+        size_t n = 0;
+        if (screen_store_get_screen(names[i], &buf, &n) == ESP_OK && buf) {
+            if (strstr(buf, needle)) used = true;
+            free(buf);
         }
     }
-    return -1;
+    free(names);
+    return used;
 }
 
 static void remove_alias_screen_files(const char *canonical)
 {
-    char listed[MAX_SCREENS_LIST][64];
-    size_t count = 0;
-    if (screen_store_list_screens(listed, MAX_SCREENS_LIST, &count) != ESP_OK) {
+    if (!canonical) return;
+    for (size_t i = 0; i < k_screen_slot_count; i++) {
+        if (strcmp(k_screen_slots[i].canonical, canonical) != 0) continue;
+        if (strcmp(k_screen_slots[i].widget, canonical) != 0) {
+            screen_store_delete_screen(k_screen_slots[i].widget);
+        }
         return;
     }
-
-    for (size_t i = 0; i < count; i++) {
-        char resolved[64];
-        resolve_screen_name(resolved, sizeof(resolved), listed[i]);
-        if (strcmp(resolved, canonical) == 0 && strcmp(listed[i], canonical) != 0) {
-            ESP_LOGI(TAG, "Removing alias screen file '%s' (canonical '%s')", listed[i], canonical);
-            screen_store_delete_screen(listed[i]);
-        }
-    }
-}
-
-static void cleanup_all_alias_screen_files(void)
-{
-    for (size_t i = 0; i < k_screen_slot_count; i++) {
-        remove_alias_screen_files(k_screen_slots[i].canonical);
-    }
-}
-
-static size_t collect_ordered_screen_names(char names[][64], size_t max_count)
-{
-    char listed[MAX_SCREENS_LIST][64];
-    size_t listed_count = 0;
-    screen_store_list_screens(listed, MAX_SCREENS_LIST, &listed_count);
-
-    size_t out = 0;
-    for (size_t i = 0; i < k_screen_slot_count && out < max_count; i++) {
-        strncpy(names[out], k_screen_slots[i].canonical, 63);
-        names[out][63] = '\0';
-        out++;
-    }
-
-    for (size_t i = 0; i < listed_count && out < max_count; i++) {
-        char resolved[64];
-        resolve_screen_name(resolved, sizeof(resolved), listed[i]);
-        if (screen_slot_index(resolved) >= 0) {
-            continue;
-        }
-        bool dup = false;
-        for (size_t j = 0; j < out; j++) {
-            if (strcmp(names[j], resolved) == 0) {
-                dup = true;
-                break;
-            }
-        }
-        if (dup) continue;
-        strncpy(names[out], resolved, 63);
-        names[out][63] = '\0';
-        out++;
-    }
-    return out;
 }
 
 // --------------------------------------------------------------------------
@@ -265,14 +286,14 @@ static size_t collect_ordered_screen_names(char names[][64], size_t max_count)
 
 static esp_err_t info_handler(httpd_req_t *req)
 {
-    cleanup_all_alias_screen_files();
-
-    char screen_names[MAX_SCREENS_LIST][64];
-    size_t screen_count = collect_ordered_screen_names(screen_names, MAX_SCREENS_LIST);
-
-    char image_names[MAX_IMAGES_LIST][64];
-    size_t image_count = 0;
-    screen_store_list_images(image_names, MAX_IMAGES_LIST, &image_count);
+    /* Names live on the heap. A table on the 8 KB HTTP stack is what
+     * Guru-Meditation'd GET /device/info. */
+    size_t listed = 0;
+    char (*live_names)[64] = listed_screen_names(&listed);
+    const size_t screen_count = live_names ? listed : screen_store_default_screen_count();
+    size_t listed_images = 0;
+    char (*live_images)[64] = listed_image_names(&listed_images);
+    const size_t image_count = live_images ? listed_images : screen_store_default_image_count();
 
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "panel_name", "T3-ESP32");
@@ -285,27 +306,35 @@ static esp_err_t info_handler(httpd_req_t *req)
 
     cJSON *scr_obj = cJSON_CreateObject();
     for (size_t i = 0; i < screen_count; i++) {
+        const char *name = live_names ? live_names[i] : screen_store_default_screen_name(i);
+        if (!name || !name[0]) continue;
         char key[24];
         snprintf(key, sizeof(key), "screen%u", (unsigned)(i + 1));
-        cJSON_AddStringToObject(scr_obj, key, screen_names[i]);
+        cJSON_AddStringToObject(scr_obj, key, name);
     }
+    free(live_names);
 
     cJSON_AddNumberToObject(root, "screen_count", (double)screen_count);
     cJSON_AddItemToObject(root, "screens", scr_obj);
 
-    cJSON_AddNumberToObject(root, "image_count", image_count);
+    cJSON_AddNumberToObject(root, "image_count", (double)image_count);
     cJSON *img_arr = cJSON_CreateArray();
     for (size_t i = 0; i < image_count; i++)
     {
-        cJSON_AddItemToArray(img_arr, cJSON_CreateString(image_names[i]));
+        const char *name = live_images ? live_images[i] : screen_store_default_image_name(i);
+        if (name) cJSON_AddItemToArray(img_arr, cJSON_CreateString(name));
     }
+    free(live_images);
     cJSON_AddItemToObject(root, "images", img_arr);
 
-    cJSON_AddNumberToObject(root, "font_count", 7);
+    cJSON_AddNumberToObject(root, "font_count", 10);
     cJSON *fnt_arr = cJSON_CreateArray();
     cJSON_AddItemToArray(fnt_arr, cJSON_CreateString("lv_font_montserrat_10"));
+    cJSON_AddItemToArray(fnt_arr, cJSON_CreateString("lv_font_montserrat_12"));
+    cJSON_AddItemToArray(fnt_arr, cJSON_CreateString("lv_font_montserrat_14"));
     cJSON_AddItemToArray(fnt_arr, cJSON_CreateString("lv_font_montserrat_16"));
     cJSON_AddItemToArray(fnt_arr, cJSON_CreateString("lv_font_montserrat_18"));
+    cJSON_AddItemToArray(fnt_arr, cJSON_CreateString("lv_font_montserrat_20"));
     cJSON_AddItemToArray(fnt_arr, cJSON_CreateString("lv_font_montserrat_30"));
     cJSON_AddItemToArray(fnt_arr, cJSON_CreateString("lv_font_montserrat_36"));
     cJSON_AddItemToArray(fnt_arr, cJSON_CreateString("lv_font_montserrat_40"));
@@ -327,30 +356,35 @@ static esp_err_t info_handler(httpd_req_t *req)
 
 static esp_err_t screens_get_all_handler(httpd_req_t *req)
 {
-    cleanup_all_alias_screen_files();
-
-    char screen_names[MAX_SCREENS_LIST][64];
-    size_t count = collect_ordered_screen_names(screen_names, MAX_SCREENS_LIST);
+    size_t listed = 0;
+    char (*live_names)[64] = listed_screen_names(&listed);
+    const size_t count = live_names ? listed : screen_store_default_screen_count();
 
     set_cors_headers(req);
     httpd_resp_send_chunk(req, "{\"screens\":[", HTTPD_RESP_USE_STRLEN);
 
+    bool sent_any = false;
     for (size_t i = 0; i < count; i++)
     {
+        const char *screen_name = live_names ? live_names[i] : screen_store_default_screen_name(i);
+        if (!screen_name) continue;
+
         char *raw_json = NULL;
         size_t raw_len = 0;
 
-        if (screen_store_get_screen(screen_names[i], &raw_json, &raw_len) == ESP_OK && raw_json)
+        if (screen_store_get_screen(screen_name, &raw_json, &raw_len) == ESP_OK && raw_json)
         {
 
             char head[128];
-            snprintf(head, sizeof(head), "%s{\"name\":\"%s\",\"json\":", (i > 0) ? "," : "", screen_names[i]);
+            snprintf(head, sizeof(head), "%s{\"name\":\"%s\",\"json\":", sent_any ? "," : "", screen_name);
+            sent_any = true;
 
             esp_err_t ret = httpd_resp_send_chunk(req, head, HTTPD_RESP_USE_STRLEN);
             if (ret != ESP_OK)
             {
-                ESP_LOGW(TAG, "Header send failed at screen %s: %s", screen_names[i], esp_err_to_name(ret));
+                ESP_LOGW(TAG, "Header send failed at screen %s: %s", screen_name, esp_err_to_name(ret));
                 free(raw_json);
+                free(live_names);
                 return ret;
             }
 
@@ -363,7 +397,7 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
                 p++;
                 while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
                 char name_check[70];
-                snprintf(name_check, sizeof(name_check), "\"%s\"", screen_names[i]);
+                snprintf(name_check, sizeof(name_check), "\"%s\"", screen_name);
                 if (strncmp(p, name_check, strlen(name_check)) == 0)
                 {
                     is_wrapped = true;
@@ -378,7 +412,7 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
 
                 if (parsed)
                 {
-                    cJSON *wrapper = cJSON_GetObjectItem(parsed, screen_names[i]);
+                    cJSON *wrapper = cJSON_GetObjectItem(parsed, screen_name);
                     inner_json = (wrapper && wrapper->type == cJSON_Object) ? wrapper : parsed;
                 }
 
@@ -396,16 +430,18 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
 
             if (ret != ESP_OK)
             {
-                ESP_LOGW(TAG, "Body send failed at screen %s: %s", screen_names[i], esp_err_to_name(ret));
+                ESP_LOGW(TAG, "Body send failed at screen %s: %s", screen_name, esp_err_to_name(ret));
                 free(raw_json);
+                free(live_names);
                 return ret;
             }
 
             ret = httpd_resp_send_chunk(req, "}", 1);
             if (ret != ESP_OK)
             {
-                ESP_LOGW(TAG, "Closing brace send failed at screen %s: %s", screen_names[i], esp_err_to_name(ret));
+                ESP_LOGW(TAG, "Closing brace send failed at screen %s: %s", screen_name, esp_err_to_name(ret));
                 free(raw_json);
+                free(live_names);
                 return ret;
             }
 
@@ -414,6 +450,7 @@ static esp_err_t screens_get_all_handler(httpd_req_t *req)
     }
 
     httpd_resp_send_chunk(req, "],\"meta\":{\"panel_name\":\"T3-ESP32\",\"serial_number\":0}}", HTTPD_RESP_USE_STRLEN);
+    free(live_names);
     return httpd_resp_send_chunk(req, NULL, 0);
 }
 
@@ -509,9 +546,14 @@ static esp_err_t screens_put_all_handler(httpd_req_t *req)
                 char *json_str = cJSON_PrintUnformatted(json_obj);
                 if (json_str)
                 {
-                    if (screen_store_save_screen(canonical, json_str, strlen(json_str)) == ESP_OK)
+                    if (!screen_txn_is_renderable_screen_json(json_str, strlen(json_str)))
+                    {
+                        failed++;
+                    }
+                    else if (screen_store_save_screen(canonical, json_str, strlen(json_str)) == ESP_OK)
                     {
                         remove_alias_screen_files(canonical);
+                        screen_deploy_notify_screen(canonical);
                         deployed++;
                     }
                     else
@@ -558,6 +600,10 @@ static esp_err_t single_screen_put_handler(httpd_req_t *req)
     {
         return send_error(req, 400, "Screen name missing");
     }
+    if (!stored_name_ok("screens", name))
+    {
+        return send_error(req, 400, "Screen name rejected");
+    }
 
     char *body = NULL;
     size_t len = 0;
@@ -587,12 +633,20 @@ static esp_err_t single_screen_put_handler(httpd_req_t *req)
         }
     }
 
+    if (save_data && !screen_txn_is_renderable_screen_json(save_data, strlen(save_data)))
+    {
+        free(allocated_save_data);
+        cJSON_Delete(root);
+        return send_error(req, 400, "Screen JSON is not renderable");
+    }
+
     esp_err_t err = ESP_FAIL;
     if (save_data)
     {
         err = screen_store_save_screen(name, save_data, strlen(save_data));
         if (err == ESP_OK) {
             remove_alias_screen_files(name);
+            screen_deploy_notify_screen(name);
         }
     }
 
@@ -686,21 +740,24 @@ static esp_err_t screen_patch_handler(httpd_req_t *req)
                     char *next_token = strtok(NULL, ".");
                     if (next_token == NULL)
                     {
-                        // Found leaf key
+                        /* Label2 has no style block in factory JSON — create
+                         * the leaf instead of rejecting the font-size PATCH. */
                         cJSON *existing = cJSON_GetObjectItem(curr, last_token);
-                        if (!existing)
-                        {
-                            ESP_LOGW(TAG, "PATCH path not found: %s",
-                                    path_obj->valuestring);
-                            rejected++;
-                            break;
-                        }
-                        if (!cJSON_ReplaceItemInObject(
-                                curr,
-                                last_token,
-                                cJSON_Duplicate(val_obj, true)))
-                        {
-                            ESP_LOGW(TAG, "Failed to replace: %s",
+                        if (existing) {
+                            if (!cJSON_ReplaceItemInObject(
+                                    curr,
+                                    last_token,
+                                    cJSON_Duplicate(val_obj, true)))
+                            {
+                                ESP_LOGW(TAG, "Failed to replace: %s",
+                                        path_obj->valuestring);
+                                rejected++;
+                                break;
+                            }
+                        } else if (!cJSON_AddItemToObject(
+                                       curr, last_token,
+                                       cJSON_Duplicate(val_obj, true))) {
+                            ESP_LOGW(TAG, "Failed to add: %s",
                                     path_obj->valuestring);
                             rejected++;
                             break;
@@ -709,11 +766,18 @@ static esp_err_t screen_patch_handler(httpd_req_t *req)
                         break;
                     }
 
-                    // Intermediate object
+                    /* Intermediate object — create missing style/MAIN/DEFAULT */
                     cJSON *child = cJSON_GetObjectItem(curr, last_token);
 
-                    if (!child || !cJSON_IsObject(child))
-                    {
+                    if (!child) {
+                        child = cJSON_CreateObject();
+                        if (!child || !cJSON_AddItemToObject(curr, last_token, child)) {
+                            ESP_LOGW(TAG, "PATCH path not found: %s",
+                                    path_obj->valuestring);
+                            rejected++;
+                            break;
+                        }
+                    } else if (!cJSON_IsObject(child)) {
                         ESP_LOGW(TAG,
                                 "PATCH path not found: %s",
                                 path_obj->valuestring);
@@ -739,8 +803,14 @@ static esp_err_t screen_patch_handler(httpd_req_t *req)
 
     if (updated_str)
     {
+        if (!screen_txn_is_renderable_screen_json(updated_str, strlen(updated_str)))
+        {
+            free(updated_str);
+            return send_error(req, 400, "Screen JSON is not renderable");
+        }
         screen_store_save_screen(name, updated_str, strlen(updated_str));
         remove_alias_screen_files(name);
+        screen_deploy_notify_screen(name);
         free(updated_str);
     }
 
@@ -760,6 +830,15 @@ static esp_err_t screen_patch_handler(httpd_req_t *req)
 
 static esp_err_t image_push_handler(httpd_req_t *req)
 {
+    if (req->content_len > 512 * 1024)
+    {
+        return send_error(req, 400, "Failed to read body");
+    }
+    if (req->content_len > 256 * 1024)
+    {
+        return send_error(req, 413, "Image larger than max_file");
+    }
+
     char *body = NULL;
     size_t len = 0;
     if (read_body_dynamic(req, &body, &len) != ESP_OK || !body)
@@ -772,6 +851,25 @@ static esp_err_t image_push_handler(httpd_req_t *req)
     {
         free(body);
         return send_error(req, 400, "Invalid JSON payload");
+    }
+
+    cJSON *b64 = cJSON_GetObjectItem(root, "data_base64");
+    if (!cJSON_IsString(b64)) b64 = cJSON_GetObjectItem(root, "png_base64");
+    if (cJSON_IsString(b64)) {
+        const char *s = b64->valuestring ? b64->valuestring : "";
+        size_t n = strlen(s);
+        bool ok = n > 0 && (n % 4) == 0;
+        for (size_t i = 0; ok && i < n; i++) {
+            unsigned char c = (unsigned char)s[i];
+            if (isalnum(c) || c == '+' || c == '/') continue;
+            if (c == '=' && i >= n - 2) continue;
+            ok = false;
+        }
+        if (!ok) {
+            cJSON_Delete(root);
+            free(body);
+            return send_error(req, 400, "Image payload is not base64");
+        }
     }
 
     cJSON *name_obj = cJSON_GetObjectItem(root, "name");
@@ -794,6 +892,11 @@ static esp_err_t image_push_handler(httpd_req_t *req)
         free(body);
         return send_error(req, 400, "Image name missing");
     }
+    if (!stored_name_ok("images", name))
+    {
+        free(body);
+        return send_error(req, 400, "Image name rejected");
+    }
 
     esp_err_t err = screen_store_save_image(name, body);
     free(body);
@@ -802,6 +905,9 @@ static esp_err_t image_push_handler(httpd_req_t *req)
     {
         return send_error(req, 500, "Failed to store image in flash");
     }
+
+    /* Drop decoded pixels so a replaced bitmap is loaded again. */
+    screen_deploy_notify_images();
 
     char resp[128];
     snprintf(resp, sizeof(resp), "{\"name\":\"%s\",\"status\":\"ok\"}", name);
@@ -842,6 +948,10 @@ static esp_err_t image_delete_handler(httpd_req_t *req)
     {
         return send_error(req, 400, "Image name missing");
     }
+    if (image_still_used(name))
+    {
+        return send_error(req, 409, "Image is still used by a screen");
+    }
 
     esp_err_t err = screen_store_delete_image(name);
     if (err != ESP_OK)
@@ -849,6 +959,7 @@ static esp_err_t image_delete_handler(httpd_req_t *req)
         return send_error(req, 404, "Image not found");
     }
 
+    screen_deploy_notify_images();
     return send_json_str(req, "{\"status\":\"ok\"}");
 }
 
@@ -860,12 +971,13 @@ static esp_err_t reset_defaults_handler(httpd_req_t *req)
         return send_error(req, 500, "Failed to reset display storage");
     }
 
-    char screen_names[MAX_SCREENS_LIST][64];
-    size_t screen_count = 0;
-    screen_store_list_screens(screen_names, MAX_SCREENS_LIST, &screen_count);
+    /* the revision is back to 0: let the renderer re-evaluate the mode, which
+     * in "auto" returns the panel to the compiled screens */
+    screen_deploy_notify_applied();
 
     char resp[96];
-    snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"screens_restored\":%u}", (unsigned)screen_count);
+    snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"screens_restored\":%u}",
+             (unsigned)screen_store_default_screen_count());
     return send_json_str(req, resp);
 }
 
@@ -885,6 +997,11 @@ esp_err_t dynamic_display_reset_to_defaults(void)
     return screen_store_reset_to_defaults();
 }
 
+esp_err_t dynamic_display_prepare_storage(void)
+{
+    return screen_store_init();
+}
+
 void dynamic_display_task(void *pvParameters)
 {
     if (s_started)
@@ -894,29 +1011,62 @@ void dynamic_display_task(void *pvParameters)
         return;
     }
     s_started = true;
-    // Initialize SPIFFS screen storage and seed default screens if needed
-    esp_err_t ret = screen_store_init();
+
+    // Mount the storage first (fast); seeding is deferred until the REST server
+    // is listening because validating every embedded file takes seconds.
+    esp_err_t ret = screen_store_mount();
     if (ret != ESP_OK)
     {
-        ESP_LOGE(TAG, "Failed to initialize screen flash storage");
+        ESP_LOGE(TAG, "Failed to initialize screen flash storage: %s", esp_err_to_name(ret));
     }
     else
     {
         httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-        config.max_uri_handlers = 20;
+        config.max_uri_handlers = 32;
         /* LWIP_MAX_SOCKETS is shared with MQTT/BACnet/Modbus TCP. Default
          * httpd uses 7 clients + listen + ctrl and then accept() fails with
          * errno 23 (ENFILE). Keep a small pool and drop idle sessions. */
-        config.max_open_sockets = 4;
+        config.max_open_sockets = 3;
         config.lru_purge_enable = true;
         config.backlog_conn = 2;
         config.recv_wait_timeout = 10;
         config.send_wait_timeout = 10;
-        config.stack_size = 20480; // Increase stack size for JSON processing
+        /* The server task stack must come from internal RAM, which is the
+         * scarcest resource on this board (16 MB of PSRAM, but the JSON trees
+         * the renderer keeps alive consume internal memory).  20 KB did not fit
+         * after the default screens grew; 8 KB is still twice the IDF default. */
+        config.stack_size = 8192;
         config.uri_match_fn = httpd_uri_match_wildcard;
 
-        ESP_LOGI(TAG, "Starting Dynamic Display REST Server on port %d", config.server_port);
-        if (httpd_start(&s_server, &config) != ESP_OK)
+        ESP_LOGI(TAG, "Starting Dynamic Display REST Server on port %d "
+                      "(internal heap %u, largest internal block %u)",
+                 config.server_port,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+
+        /* The server task needs a ~20 KB contiguous block of internal RAM, which
+         * is not available in the first seconds after Wi-Fi init: starting too
+         * early fails with ESP_ERR_HTTPD_TASK and leaves the listen socket
+         * behind, so subsequent attempts cannot bind.  Wait for the network
+         * stack to settle, then try a bounded number of times. */
+        vTaskDelay(pdMS_TO_TICKS(8000));
+
+        esp_err_t herr = ESP_FAIL;
+        for (int attempt = 1; attempt <= 2; ++attempt)
+        {
+            herr = httpd_start(&s_server, &config);
+            if (herr == ESP_OK)
+            {
+                break;
+            }
+            ESP_LOGE(TAG, "httpd_start attempt %d failed: %s (internal heap %u, largest internal block %u)",
+                     attempt, esp_err_to_name(herr),
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+            s_server = NULL;
+            vTaskDelay(pdMS_TO_TICKS(4000));
+        }
+        if (herr != ESP_OK)
         {
             ESP_LOGE(TAG, "Failed to start HTTP server");
             s_started = false;
@@ -949,7 +1099,14 @@ void dynamic_display_task(void *pvParameters)
                 httpd_register_uri_handler(s_server, &uris[i]);
             }
 
+            screen_deploy_register_handlers(s_server);
+
             ESP_LOGI(TAG, "Dynamic Display REST Server initialized successfully");
+
+            /* LCD already seeds before the JSON renderer starts. This call is a
+             * fallback if that has not finished; screen_store serializes it so
+             * the two tasks cannot both rewrite the same SPIFFS file. */
+            screen_store_seed_defaults();
         }
     }
     vTaskDelete(NULL); // Delete this task as it's no longer needed

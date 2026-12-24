@@ -804,11 +804,6 @@ esp_err_t ethernet_init(void)
             eth_handle = NULL;
         }
     }
-    else
-    {
-        ESP_LOGW(TAG, "ESP32S3 Ethernet requires PROJECT_HUB W5500 config, mini_type=%u", Modbus.mini_type);
-        debug_info("ESP32S3 Ethernet requires PROJECT_HUB W5500 config");
-    }
 #endif
 
     if(eth_handle != NULL)

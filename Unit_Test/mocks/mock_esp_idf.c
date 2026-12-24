@@ -26,6 +26,7 @@
 #include "ping/ping_sock.h"
 #include "esp_wireguard.h"
 #include "esp_http_server.h"
+#include "esp_timer.h"
 #include "mdns.h"
 
 // mbedtls
@@ -407,6 +408,13 @@ int mbedtls_base64_encode(unsigned char *dst, size_t dlen, size_t *olen,
     return 0;
 }
 
+int mbedtls_base64_decode(unsigned char *dst, size_t dlen, size_t *olen,
+                          const unsigned char *src, size_t slen) {
+    (void)dst; (void)dlen; (void)src; (void)slen;
+    if (olen) *olen = 0;
+    return -1;
+}
+
 // LED strip mock implementation (legacy)
 static esp_err_t mock_led_strip_set_pixel(led_strip_t *strip, uint32_t index, uint32_t red, uint32_t green, uint32_t blue) {
     (void)strip; (void)index; (void)red; (void)green; (void)blue;
@@ -495,6 +503,17 @@ void *heap_caps_calloc(size_t n, size_t size, uint32_t caps) { (void)caps; retur
 
 // Timer
 int64_t esp_timer_get_time(void) { return 0; }
+int esp_timer_create(const esp_timer_create_args_t *create_args, esp_timer_handle_t *out_handle)
+{
+    (void)create_args;
+    if (out_handle) *out_handle = (esp_timer_handle_t)1;
+    return 0;
+}
+int esp_timer_start_periodic(esp_timer_handle_t timer, uint64_t period_us)
+{
+    (void)timer; (void)period_us;
+    return 0;
+}
 
 size_t heap_caps_get_total_size(uint32_t caps) { (void)caps; return 100000; }
 size_t heap_caps_get_free_size(uint32_t caps) { (void)caps; return 50000; }

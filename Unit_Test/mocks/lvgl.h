@@ -97,6 +97,7 @@ static inline lv_color_t lv_color_hex(uint32_t hex) {
 }
 
 static inline lv_color_t lv_palette_main(lv_palette_t p) { (void)p; lv_color_t c = {0}; return c; }
+static inline lv_color_t lv_color_black(void) { lv_color_t c = {0}; return c; }
 
 typedef enum {
     LV_ALIGN_DEFAULT = 0,
@@ -134,14 +135,36 @@ typedef enum {
     LV_DIR_ALL      = LV_DIR_HOR | LV_DIR_VER,
 } lv_dir_t;
 
-typedef struct lv_obj {
-    struct lv_obj *parent;
+typedef struct _lv_obj_t {
+    struct _lv_obj_t *parent;
     void *user_data;
+    uint32_t test_flags;
+    uint32_t test_state;
+    int test_opa;
 } lv_obj_t;
 
 typedef struct lv_display lv_display_t;
 typedef struct lv_indev lv_indev_t;
 typedef struct lv_theme lv_theme_t;
+typedef struct lv_timer lv_timer_t;
+typedef uint32_t lv_style_selector_t;
+typedef uint32_t lv_obj_flag_t;
+typedef uint16_t lv_state_t;
+typedef uint8_t lv_opa_t;
+typedef uint8_t lv_border_side_t;
+typedef uint8_t lv_flex_align_t;
+typedef uint8_t lv_flex_flow_t;
+typedef uint8_t lv_keyboard_mode_t;
+typedef uint8_t lv_scrollbar_mode_t;
+typedef uint8_t lv_scroll_snap_t;
+typedef uint8_t lv_text_align_t;
+typedef uint8_t lv_text_decor_t;
+typedef uint8_t lv_grad_dir_t;
+typedef struct lv_group lv_group_t;
+typedef struct {
+    int dummy;
+} lv_obj_class_t;
+extern const lv_obj_class_t lv_image_class;
 
 typedef struct lv_font_t {
     bool (*get_glyph_dsc)(const struct lv_font_t *, void *, uint32_t, uint32_t);
@@ -188,7 +211,16 @@ typedef enum {
     LV_EVENT_CANCEL,
     LV_EVENT_SCREEN_LOADED,
     LV_EVENT_SCREEN_LOAD_START,
+    LV_EVENT_DELETE,
 } lv_event_code_t;
+
+struct lv_event {
+    lv_event_code_t code;
+    lv_obj_t *target;
+};
+
+extern lv_obj_t **mock_lvgl_tracked_objects;
+extern size_t mock_lvgl_tracked_count;
 
 typedef struct {
     int16_t year;
@@ -220,6 +252,7 @@ typedef struct {
     uint32_t cf;
     uint32_t w;
     uint32_t h;
+    uint32_t stride;
 } lv_image_header_t;
 
 typedef struct {
@@ -227,6 +260,13 @@ typedef struct {
     const void *data;
     uint32_t data_size;
 } lv_image_dsc_t;
+
+typedef struct {
+    lv_image_header_t header;
+    uint8_t *data;
+} lv_draw_buf_t;
+
+void lv_draw_buf_destroy(lv_draw_buf_t *buf);
 
 typedef enum {
     LV_SCR_LOAD_ANIM_NONE,
@@ -239,6 +279,21 @@ typedef enum {
     LV_SCR_LOAD_ANIM_MOVE_TOP,
     LV_SCR_LOAD_ANIM_MOVE_BOTTOM,
     LV_SCR_LOAD_ANIM_FADE_ON,
+    LV_SCREEN_LOAD_ANIM_NONE = LV_SCR_LOAD_ANIM_NONE,
+    LV_SCREEN_LOAD_ANIM_OVER_LEFT = LV_SCR_LOAD_ANIM_OVER_LEFT,
+    LV_SCREEN_LOAD_ANIM_OVER_RIGHT = LV_SCR_LOAD_ANIM_OVER_RIGHT,
+    LV_SCREEN_LOAD_ANIM_OVER_TOP = LV_SCR_LOAD_ANIM_OVER_TOP,
+    LV_SCREEN_LOAD_ANIM_OVER_BOTTOM = LV_SCR_LOAD_ANIM_OVER_BOTTOM,
+    LV_SCREEN_LOAD_ANIM_MOVE_LEFT = LV_SCR_LOAD_ANIM_MOVE_LEFT,
+    LV_SCREEN_LOAD_ANIM_MOVE_RIGHT = LV_SCR_LOAD_ANIM_MOVE_RIGHT,
+    LV_SCREEN_LOAD_ANIM_MOVE_TOP = LV_SCR_LOAD_ANIM_MOVE_TOP,
+    LV_SCREEN_LOAD_ANIM_MOVE_BOTTOM = LV_SCR_LOAD_ANIM_MOVE_BOTTOM,
+    LV_SCREEN_LOAD_ANIM_FADE_IN = LV_SCR_LOAD_ANIM_FADE_ON,
+    LV_SCREEN_LOAD_ANIM_FADE_OUT,
+    LV_SCREEN_LOAD_ANIM_OUT_LEFT,
+    LV_SCREEN_LOAD_ANIM_OUT_RIGHT,
+    LV_SCREEN_LOAD_ANIM_OUT_TOP,
+    LV_SCREEN_LOAD_ANIM_OUT_BOTTOM,
 } lv_screen_load_anim_t;
 
 enum {
@@ -250,6 +305,7 @@ enum {
     LV_STATE_HOVERED  =  0x0010,
     LV_STATE_PRESSED  =  0x0020,
     LV_STATE_DISABLED =  0x0040,
+    LV_STATE_SCROLLED =  0x0080,
     LV_STATE_USER_1   =  0x1000,
     LV_STATE_USER_2   =  0x2000,
     LV_STATE_USER_3   =  0x4000,
@@ -275,6 +331,7 @@ enum {
     LV_OBJ_FLAG_CHECKABLE       = (1L << 13),
     LV_OBJ_FLAG_SCROLL_ON_FOCUS = (1L << 14),
     LV_OBJ_FLAG_SCROLL_WITH_ARROW = (1L << 15),
+    LV_OBJ_FLAG_PRESS_LOCK = (1L << 16),
 };
 
 #define LV_SIZE_CONTENT 20001
@@ -320,6 +377,12 @@ void lv_display_set_color_format(lv_display_t *disp, int fmt);
 void lv_display_set_flush_cb(lv_display_t *disp, void (*flush_cb)(lv_display_t *, const lv_area_t *, uint8_t *));
 void lv_display_set_default(lv_display_t *disp);
 lv_display_t *lv_display_get_default(void);
+lv_timer_t *lv_display_get_refr_timer(lv_display_t *disp);
+void lv_timer_set_period(lv_timer_t *timer, uint32_t period);
+lv_timer_t *lv_timer_create(void (*timer_cb)(lv_timer_t *), uint32_t period, void *user_data);
+void lv_timer_set_repeat_count(lv_timer_t *timer, int32_t repeat_count);
+void *lv_timer_get_user_data(lv_timer_t *timer);
+void lv_timer_delete(lv_timer_t *timer);
 lv_display_t *lv_obj_get_display(const lv_obj_t *obj);
 int32_t lv_display_get_horizontal_resolution(const lv_display_t *disp);
 int32_t lv_display_get_vertical_resolution(const lv_display_t *disp);
@@ -335,7 +398,10 @@ int lv_indev_get_gesture_dir(lv_indev_t *indev);
 
 lv_obj_t *lv_obj_create(lv_obj_t *parent);
 void lv_obj_del(lv_obj_t *obj);
+#define lv_obj_delete lv_obj_del
 bool lv_obj_is_valid(const lv_obj_t *obj);
+void lv_obj_update_layout(const lv_obj_t *obj);
+void lv_obj_get_coords(const lv_obj_t *obj, lv_area_t *coords);
 void lv_obj_align(lv_obj_t *obj, lv_align_t align, lv_coord_t x_ofs, lv_coord_t y_ofs);
 void lv_obj_align_to(lv_obj_t *obj, const lv_obj_t *base, lv_align_t align, lv_coord_t x_ofs, lv_coord_t y_ofs);
 void lv_obj_center(lv_obj_t *obj);
@@ -348,6 +414,16 @@ void lv_obj_set_x(lv_obj_t *obj, lv_coord_t x);
 void lv_obj_set_y(lv_obj_t *obj, lv_coord_t y);
 lv_coord_t lv_obj_get_x_aligned(lv_obj_t *obj);
 lv_coord_t lv_obj_get_y_aligned(lv_obj_t *obj);
+lv_coord_t lv_obj_get_x(const lv_obj_t *obj);
+lv_coord_t lv_obj_get_y(const lv_obj_t *obj);
+void lv_obj_set_pos(lv_obj_t *obj, lv_coord_t x, lv_coord_t y);
+lv_obj_t *lv_obj_get_parent(const lv_obj_t *obj);
+lv_obj_t *lv_obj_get_screen(const lv_obj_t *obj);
+lv_obj_t *lv_obj_get_child(const lv_obj_t *obj, int32_t id);
+bool lv_obj_check_type(const lv_obj_t *obj, const lv_obj_class_t *class_p);
+lv_group_t *lv_obj_get_group(const lv_obj_t *obj);
+void lv_group_remove_obj(lv_obj_t *obj);
+lv_obj_t *lv_display_get_layer_bottom(lv_display_t *disp);
 void lv_obj_add_flag(lv_obj_t *obj, uint32_t flag);
 void lv_obj_clear_flag(lv_obj_t *obj, uint32_t flag);
 bool lv_obj_has_flag(const lv_obj_t *obj, uint32_t flag);
@@ -402,6 +478,23 @@ void lv_obj_set_style_bg_main_stop(lv_obj_t *obj, int value, uint32_t selector);
 void lv_obj_set_style_bg_grad_stop(lv_obj_t *obj, int value, uint32_t selector);
 
 int lv_obj_get_style_opa(const lv_obj_t *obj, uint32_t selector);
+lv_coord_t lv_obj_get_style_border_width(const lv_obj_t *obj, lv_style_selector_t selector);
+lv_opa_t lv_obj_get_style_border_opa(const lv_obj_t *obj, lv_style_selector_t selector);
+lv_opa_t lv_obj_get_style_bg_opa(const lv_obj_t *obj, lv_style_selector_t selector);
+lv_coord_t lv_obj_get_style_radius(const lv_obj_t *obj, lv_style_selector_t selector);
+lv_coord_t lv_obj_get_style_width(const lv_obj_t *obj, lv_style_selector_t selector);
+lv_coord_t lv_obj_get_style_height(const lv_obj_t *obj, lv_style_selector_t selector);
+lv_align_t lv_obj_get_style_align(const lv_obj_t *obj, lv_style_selector_t selector);
+lv_flex_flow_t lv_obj_get_style_flex_flow(const lv_obj_t *obj, lv_style_selector_t selector);
+lv_coord_t lv_obj_get_style_pad_top(const lv_obj_t *obj, lv_style_selector_t selector);
+lv_coord_t lv_obj_get_style_pad_bottom(const lv_obj_t *obj, lv_style_selector_t selector);
+lv_coord_t lv_obj_get_style_pad_left(const lv_obj_t *obj, lv_style_selector_t selector);
+lv_coord_t lv_obj_get_style_pad_right(const lv_obj_t *obj, lv_style_selector_t selector);
+void lv_obj_set_style_align(lv_obj_t *obj, lv_align_t value, lv_style_selector_t selector);
+void lv_obj_set_style_pad_column(lv_obj_t *obj, lv_coord_t value, uint32_t selector);
+void lv_obj_set_style_transform_zoom(lv_obj_t *obj, int32_t value, uint32_t selector);
+void lv_obj_set_style_line_color(lv_obj_t *obj, lv_color_t value, uint32_t selector);
+void lv_obj_set_style_line_width(lv_obj_t *obj, lv_coord_t value, uint32_t selector);
 
 lv_obj_t *lv_label_create(lv_obj_t *parent);
 void lv_label_set_text(lv_obj_t *obj, const char *text);
@@ -457,6 +550,8 @@ void lv_textarea_cursor_right(lv_obj_t *obj);
 void lv_textarea_cursor_left(lv_obj_t *obj);
 void lv_textarea_cursor_up(lv_obj_t *obj);
 void lv_textarea_cursor_down(lv_obj_t *obj);
+void lv_textarea_set_cursor_click_pos(lv_obj_t *obj, bool en);
+void lv_textarea_set_text_selection(lv_obj_t *obj, bool en);
 
 lv_obj_t *lv_table_create(lv_obj_t *parent);
 void lv_table_set_row_count(lv_obj_t *obj, uint16_t row_cnt);
@@ -472,6 +567,7 @@ void lv_calendar_set_showed_date(lv_obj_t *obj, uint16_t year, uint8_t month);
 void lv_calendar_set_highlighted_dates(lv_obj_t *obj, lv_calendar_date_t highlighted[], size_t date_num);
 lv_result_t lv_calendar_get_pressed_date(const lv_obj_t *obj, lv_calendar_date_t *date);
 lv_obj_t *lv_calendar_header_arrow_create(lv_obj_t *parent);
+lv_obj_t *lv_calendar_header_dropdown_create(lv_obj_t *parent);
 
 lv_obj_t *lv_image_create(lv_obj_t *parent);
 #define lv_img_create lv_image_create
@@ -481,6 +577,8 @@ void lv_image_set_rotation(lv_obj_t *obj, int32_t angle);
 int32_t lv_image_get_rotation(const lv_obj_t *obj);
 void lv_image_set_scale(lv_obj_t *obj, uint16_t zoom);
 uint16_t lv_image_get_scale(const lv_obj_t *obj);
+void lv_image_set_inner_align(lv_obj_t *obj, int align);
+const void *lv_image_get_src(lv_obj_t *obj);
 
 lv_obj_t *lv_imagebutton_create(lv_obj_t *parent);
 #define lv_imgbtn_create lv_imagebutton_create
@@ -490,6 +588,7 @@ void lv_imagebutton_set_src(lv_obj_t *obj, int state, const void *src_mid, const
 lv_obj_t *lv_screen_active(void);
 lv_obj_t *lv_layer_top(void);
 void lv_disp_load_scr(lv_obj_t *scr);
+void lv_screen_load(lv_obj_t *scr);
 void lv_screen_load_anim(lv_obj_t *scr, lv_screen_load_anim_t anim_type, uint32_t time, uint32_t delay, bool auto_del);
 
 void lv_obj_add_event_cb(lv_obj_t *obj, void (*event_cb)(lv_event_t *), lv_event_code_t filter, void *user_data);
@@ -531,18 +630,33 @@ void lv_spinbox_decrement(lv_obj_t *obj);
 
 #define LV_SCROLLBAR_MODE_OFF 0
 #define LV_SCROLLBAR_MODE_AUTO 1
+#define LV_SCROLLBAR_MODE_ON 2
+#define LV_SCROLLBAR_MODE_ACTIVE 3
 #define LV_SCROLL_SNAP_NONE 0
-#define LV_ROLLER_MODE_INFINITE 0
+#define LV_SCROLL_SNAP_START 1
+#define LV_SCROLL_SNAP_END 2
+#define LV_SCROLL_SNAP_CENTER 3
+#define LV_ROLLER_MODE_NORMAL 0
+#define LV_ROLLER_MODE_INFINITE 1
 #define LV_FLEX_FLOW_ROW 0
 #define LV_FLEX_FLOW_COLUMN 1
+#define LV_FLEX_FLOW_ROW_WRAP 2
+#define LV_FLEX_FLOW_COLUMN_WRAP 3
 #define LV_FLEX_ALIGN_START 0
-#define LV_FLEX_ALIGN_SPACE_BETWEEN 1
+#define LV_FLEX_ALIGN_END 1
+#define LV_FLEX_ALIGN_CENTER 2
+#define LV_FLEX_ALIGN_SPACE_EVENLY 3
+#define LV_FLEX_ALIGN_SPACE_AROUND 4
+#define LV_FLEX_ALIGN_SPACE_BETWEEN 5
+#define LV_IMAGE_ALIGN_STRETCH 0
 #define LV_LABEL_LONG_WRAP 0
 #define LV_LABEL_LONG_DOT 1
 #define LV_LABEL_LONG_SCROLL 2
 #define LV_LABEL_LONG_SCROLL_CIRCULAR 3
 #define LV_LABEL_LONG_CLIP 4
 #define LV_TEXT_DECOR_NONE 0
+#define LV_TEXT_DECOR_UNDERLINE 1
+#define LV_TEXT_DECOR_STRIKETHROUGH 2
 #define LV_OPA_COVER 255
 #define LV_OPA_40 102
 #define LV_TEXT_ALIGN_AUTO 0

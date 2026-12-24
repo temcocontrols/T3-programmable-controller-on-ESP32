@@ -110,8 +110,31 @@ void LcdThemeMarkForUpdate(void) {}
 void change_panel_number_in_code(U8_T old, U8_T new_panel) { (void)old; (void)new_panel; }
 void start_fw_update(void) {}
 esp_err_t dynamic_display_api_start(void) { return ESP_OK; }
+esp_err_t dynamic_display_prepare_storage(void) { return ESP_OK; }
 void dynamic_display_api_stop(void) {}
 esp_err_t dynamic_display_reset_to_defaults(void) { return ESP_OK; }
+
+bool screen_txn_is_ready(void) { return false; }
+const char *screen_txn_start_screen(void) { return ""; }
+esp_err_t screen_txn_read_active(const char *area, const char *name, char **out_buf, size_t *out_len)
+{
+    (void)area; (void)name;
+    if (out_buf) *out_buf = NULL;
+    if (out_len) *out_len = 0;
+    return ESP_FAIL;
+}
+esp_err_t screen_txn_list_active(const char *area, char names[][64], size_t max_count, size_t *out_count)
+{
+    (void)area; (void)names; (void)max_count;
+    if (out_count) *out_count = 0;
+    return ESP_FAIL;
+}
+void screen_deploy_set_ui_hooks(void *status_fn, void *apply_fn) { (void)status_fn; (void)apply_fn; }
+void screen_deploy_set_ui_mode_hook(void *set_mode_fn) { (void)set_mode_fn; }
+void screen_deploy_set_ui_goto_hook(void *goto_fn) { (void)goto_fn; }
+void screen_deploy_set_ui_debug_hook(void *debug_fn) { (void)debug_fn; }
+void screen_deploy_set_ui_invalidate_hook(void *invalidate_fn) { (void)invalidate_fn; }
+void screen_deploy_set_ui_images_hook(void *images_fn) { (void)images_fn; }
 int PCF_SetDateTime(PCF_DateTime *dt) { (void)dt; return 0; }
 int PCF_SetDateTimeAndSystem(PCF_DateTime *dt)
 {

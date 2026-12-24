@@ -1,5 +1,6 @@
 {
   "bg_color": "#000000",
+  "bg_image": "background",
   "bitmaps": [
     "backsmallarrow"
   ],
@@ -86,17 +87,6 @@
           "x_pos": 0,
           "y_pos": 0
         },
-        "EnableLabel": {
-          "align": "top_left",
-          "height": 0,
-          "obj_text": "Enable",
-          "sub_type": "label",
-          "text_type": "literal",
-          "type": "Widget",
-          "width": 0,
-          "x_pos": 20,
-          "y_pos": 52
-        },
         "wg_enable": {
           "align": "top_mid",
           "height": 24,
@@ -107,6 +97,17 @@
           "width": 48,
           "x_pos": -20,
           "y_pos": 48
+        },
+        "EnableLabel": {
+          "align": "top_left",
+          "height": 0,
+          "obj_text": "Enable",
+          "sub_type": "label",
+          "text_type": "literal",
+          "type": "Widget",
+          "width": 0,
+          "x_pos": 20,
+          "y_pos": 52
         },
         "LocalLabel": {
           "align": "top_left",
@@ -121,7 +122,7 @@
         },
         "wg_local": {
           "align": "top_right",
-          "height": 34,
+          "height": 0,
           "obj_text": "",
           "one_line": true,
           "sub_type": "textarea",
@@ -144,7 +145,7 @@
         },
         "wg_peer": {
           "align": "top_right",
-          "height": 34,
+          "height": 0,
           "obj_text": "",
           "one_line": true,
           "sub_type": "textarea",
@@ -167,7 +168,7 @@
         },
         "wg_port": {
           "align": "top_right",
-          "height": 34,
+          "height": 0,
           "obj_text": "",
           "one_line": true,
           "sub_type": "textarea",
@@ -188,7 +189,7 @@
           "x_pos": 0,
           "y_pos": 220
         },
-        "TestButton": {
+        "WgTestButton": {
           "align": "bottom_mid",
           "children": {
             "TestLabel": {
@@ -227,7 +228,7 @@
           "x_pos": 55,
           "y_pos": -20
         },
-        "UpdateButton": {
+        "WgUpdateButton": {
           "align": "bottom_mid",
           "children": {
             "UpdateLabel": {
