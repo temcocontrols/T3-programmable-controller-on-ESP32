@@ -886,7 +886,8 @@ static void mqtt_config_set_defaults(void)
 	memset(&mqtt_point, 0, sizeof(mqtt_point));
 	mqtt_point.reg.enable = 0;
 	mqtt_point.reg.port = 1883;
-	strncpy(mqtt_point.reg.broker, "broker.hivemq.com", sizeof(mqtt_point.reg.broker) - 1);
+	/* strncpy(mqtt_point.reg.broker, "broker.hivemq.com", sizeof(mqtt_point.reg.broker) - 1); */
+	strncpy(mqtt_point.reg.broker, "broker.emqx.io", sizeof(mqtt_point.reg.broker) - 1);
 	strncpy(mqtt_point.reg.client_id, "temco_hub", sizeof(mqtt_point.reg.client_id) - 1);
 	strncpy(mqtt_point.reg.pub_topic, "temco/test/hub/pub", sizeof(mqtt_point.reg.pub_topic) - 1);
 	strncpy(mqtt_point.reg.sub_topic, "temco/test/hub/sub", sizeof(mqtt_point.reg.sub_topic) - 1);
@@ -951,7 +952,14 @@ esp_err_t load_mqtt_config_from_flash(void)
 			mqtt_point.reg.port = 1883;
 		}
 		if (mqtt_point.reg.broker[0] == '\0') {
-			strncpy(mqtt_point.reg.broker, "broker.hivemq.com", sizeof(mqtt_point.reg.broker) - 1);
+			/* strncpy(mqtt_point.reg.broker, "broker.hivemq.com", sizeof(mqtt_point.reg.broker) - 1); */
+			strncpy(mqtt_point.reg.broker, "broker.emqx.io", sizeof(mqtt_point.reg.broker) - 1);
+		} else if (strcmp(mqtt_point.reg.broker, "broker.hivemq.com") == 0) {
+			/* HiveMQ often unreachable without VPN; migrate stored default. */
+			strncpy(mqtt_point.reg.broker, "broker.emqx.io", sizeof(mqtt_point.reg.broker) - 1);
+			mqtt_point.reg.broker[sizeof(mqtt_point.reg.broker) - 1] = '\0';
+			nvs_set_blob(my_handle, FLASH_MQTT_BLOB, mqtt_point.all, sizeof(mqtt_point.all));
+			nvs_commit(my_handle);
 		}
 		if (mqtt_point.reg.pub_topic[0] == '\0') {
 			strncpy(mqtt_point.reg.pub_topic, "temco/test/hub/pub", sizeof(mqtt_point.reg.pub_topic) - 1);
