@@ -84,6 +84,7 @@ static void eth_event_handler(void *arg, esp_event_base_t event_base,
         ESP_LOGI(TAG, "Ethernet Link Up");
 #endif
         debug_info("Ethernet Link Up");
+        bool eth_proven = true;
         if (Modbus.mini_type == PROJECT_HUB) {
             uint8_t mr = 0, versionr = 0, phycfg = 0;
             esp_err_t reg_ret = hub_w5500_read_common_regs(&mr, &versionr, &phycfg);
@@ -92,11 +93,13 @@ static void eth_event_handler(void *arg, esp_event_base_t event_base,
                          "W5500 on link: VERSIONR=0x%02x PHYCFGR=0x%02x LNK=%d (need VERSIONR=0x04 LNK=1)",
                          versionr, phycfg, (phycfg & 0x01) ? 1 : 0);
                 if (versionr != 0x04 || (phycfg & 0x01) == 0) {
-                    ESP_LOGW(TAG, "W5500 link looks fake/bad SPI — ETH DHCP will not get an IP");
+                    ESP_LOGW(TAG, "W5500 link looks fake/bad SPI — do not use ETH as WAN");
+                    eth_proven = false;
                 }
             } else {
                 ESP_LOGW(TAG, "W5500 reg read failed on link up: %s — check SPI/CS/RST",
                          esp_err_to_name(reg_ret));
+                eth_proven = false;
             }
         }
         hub_network_manager_set_eth_status(true, false);
@@ -114,7 +117,11 @@ static void eth_event_handler(void *arg, esp_event_base_t event_base,
                              esp_ip4_addr1(&ip_info.ip), esp_ip4_addr2(&ip_info.ip),
                              esp_ip4_addr3(&ip_info.ip), esp_ip4_addr4(&ip_info.ip));
                     Modbus.ethernet_status = 4;
-                    hub_network_manager_set_eth_status(true, true);
+                    /* Unproven W5500 must not steal default route from working Wi-Fi (breaks NTP). */
+                    hub_network_manager_set_eth_status(true, eth_proven);
+                    if (!eth_proven) {
+                        ESP_LOGW(TAG, "ETH static IP present but W5500 unproven — keep Wi-Fi as WAN");
+                    }
                 }
             } else if (eth_netif != NULL) {
                 esp_err_t dhcpc_ret = esp_netif_dhcpc_start(eth_netif);
@@ -161,8 +168,17 @@ static void got_ip_event_handler(void *arg,
     debug_info("~~~~~~~~~~~");
 
     ESP_LOGI(TAG, "Ethernet Got IP Address");
+
+    bool eth_proven = true;
     if (Modbus.mini_type == PROJECT_HUB) {
-        ESP_LOGW(TAG, "PROJECT_HUB Got IP is not cable proof; confirm W5500 VERSIONR=0x04 and PHYCFGR link=1");
+        uint8_t mr = 0, versionr = 0, phycfg = 0;
+        esp_err_t reg_ret = hub_w5500_read_common_regs(&mr, &versionr, &phycfg);
+        if (reg_ret != ESP_OK || versionr != 0x04 || (phycfg & 0x01) == 0) {
+            eth_proven = false;
+            ESP_LOGW(TAG,
+                     "PROJECT_HUB Got IP but W5500 unproven (ret=%s VERSIONR=0x%02x PHYCFGR=0x%02x) — keep Wi-Fi as WAN",
+                     esp_err_to_name(reg_ret), versionr, phycfg);
+        }
     }
 
     Modbus.ip_addr[0] = esp_ip4_addr1(&ip_info->ip);
@@ -191,7 +207,7 @@ static void got_ip_event_handler(void *arg,
              esp_ip4_addr3(&ip_info->gw), esp_ip4_addr4(&ip_info->gw));
 
     Modbus.ethernet_status = 4;  // GOT IP
-    hub_network_manager_set_eth_status(true, true);
+    hub_network_manager_set_eth_status(true, eth_proven);
 
 #if 1 // DNS
     if ((Modbus.getway[0] != 0) ||

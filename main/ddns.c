@@ -31,8 +31,8 @@ extern uint16_t Test[50];
 //#define DDNS_UPDATE_URL "http://dynupdate.no-ip.com/nic/update?hostname=yourhostname.ddns.net"
 //#define DDNS_UPDATE_URL "https://dynupdate.no-ip.com/nic/update?hostname=yourhostname.ddns.net"
 #define DDNS_UPDATE_URL "http://dynupdate.no-ip.com/nic/update?hostname=yourhostname.ddns.net&myip=1.2.3.4"
-#define DDNS_USERNAME "57440569@qq.com" // 替换为你的用户名
-#define DDNS_PASSWORD "903000lwh" // 替换为你的密码
+#define DDNS_USERNAME "user2@emailaddress.com" // 替换为你的用户名
+#define DDNS_PASSWORD "user2pass" // 替换为你的密码
 
 
 

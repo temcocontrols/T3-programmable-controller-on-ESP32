@@ -151,7 +151,9 @@ static const char *mqtt_sub_topic(void)
 static void mqtt_build_broker_uri(void)
 {
 	uint16_t port = mqtt_point.reg.port ? mqtt_point.reg.port : 1883;
-	const char *host = mqtt_point.reg.broker[0] ? mqtt_point.reg.broker : "broker.hivemq.com";
+	/* Default: broker.emqx.io (reachable without VPN). HiveMQ often blocked. */
+	// const char *host = mqtt_point.reg.broker[0] ? mqtt_point.reg.broker : "broker.hivemq.com";
+	const char *host = mqtt_point.reg.broker[0] ? mqtt_point.reg.broker : "broker.emqx.io";
 
 	snprintf(s_broker_uri, sizeof(s_broker_uri), "mqtt://%s:%u", host, (unsigned)port);
 }
@@ -265,7 +267,13 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
 	}
 
 	case MQTT_EVENT_ERROR:
-		ESP_LOGE(TAG, "MQTT_EVENT_ERROR");
+		ESP_LOGE(TAG, "MQTT_EVENT_ERROR uri=%s", s_broker_uri);
+		if (event->error_handle &&
+		    event->error_handle->error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT) {
+			ESP_LOGE(TAG, "TCP/Transport esp-tls=0x%x sock_errno=%d",
+			         event->error_handle->esp_tls_last_esp_err,
+			         event->error_handle->esp_transport_sock_errno);
+		}
 		break;
 
 	default:

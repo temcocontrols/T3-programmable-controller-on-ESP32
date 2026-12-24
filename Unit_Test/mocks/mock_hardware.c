@@ -86,13 +86,17 @@ void check_output_priority_array(U8_T i, U8_T HOA) { (void)i; (void)HOA; }
 void save_block(void) {}
 void esp_retboot(void) {}
 void save_wifi_info(void) {}
-void save_uint8_to_flash(const char* key, uint8_t value) { (void)key; (void)value; }
 void Save_Lcd_config(void) {}
 
 void write_airlab_by_block(uint16_t addr, uint8_t HeadLen, uint8_t *pData) { (void)addr; (void)HeadLen; (void)pData; }
 void write_lightswitch_by_block(uint16_t addr, uint8_t HeadLen, uint8_t *pData) { (void)addr; (void)HeadLen; (void)pData; }
 void wireguard_write_by_block(uint16_t addr, uint8_t HeadLen, uint8_t *pData) { (void)addr; (void)HeadLen; (void)pData; }
-void save_point_info(void) {}
+unsigned int mock_save_point_info_count;
+esp_err_t save_point_info(uint8_t point_type) {
+    (void)point_type;
+    mock_save_point_info_count++;
+    return ESP_OK;
+}
 void write_co2_by_block(uint16_t addr, uint8_t HeadLen, uint8_t *pData) { (void)addr; (void)HeadLen; (void)pData; }
 
 extern uint32_t Object_Instance_Number;

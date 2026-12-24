@@ -944,6 +944,10 @@ void responseModbusData(uint8_t  *bufadd, uint8_t type, uint16_t rece_size,uint8
         crc16_byte((*(bufadd + 5 + headlen)<<1));
         for(i = 0; i < num; i++)
         {
+            /* Prevent high-byte bleed from previous register in multi-read
+             * (e.g. timezone=800 -> REG27=770, REG28-31=768). */
+            temp1 = 0;
+            temp2 = 0;
             address = (uint16_t)((*(bufadd+2 + headlen))<<8) + (*(bufadd+3 + headlen)) + i;
 
             if((address >= MODBUS_AIRLAB_REG_START) &&
@@ -1314,6 +1318,7 @@ void responseModbusData(uint8_t  *bufadd, uint8_t type, uint16_t rece_size,uint8
 			}
 			else
 			{
+				temp1 = 0;
 				temp2 = 0;
 			}
 
@@ -1414,7 +1419,7 @@ void responseModbusCmd(uint8_t type, uint8_t *pData, uint16_t len,uint8_t *resDa
 void write_user_data_by_block(U16_T StartAdd,U8_T HeadLen,U8_T *pData)
 {
     U8_T far i,j;
-    uint8_t *ptr;
+    void *ptr;
     if(StartAdd  >= MODBUS_SETTING_BLOCK_FIRST && StartAdd  <= MODBUS_SETTING_BLOCK_LAST)
     {
         if((StartAdd - MODBUS_SETTING_BLOCK_FIRST) % 100 == 0)
@@ -1450,7 +1455,6 @@ void write_user_data_by_block(U16_T StartAdd,U8_T HeadLen,U8_T *pData)
     }
     else if(StartAdd  >= MODBUS_INPUT_BLOCK_FIRST && StartAdd  <= MODBUS_INPUT_BLOCK_LAST)
     {
-        uint8_t *ptr;
         if((StartAdd - MODBUS_INPUT_BLOCK_FIRST) % ((sizeof(Str_in_point) + 1    ) / 2) == 0)
         {
             i = (StartAdd - MODBUS_INPUT_BLOCK_FIRST) / ((sizeof(Str_in_point) + 1) / 2);

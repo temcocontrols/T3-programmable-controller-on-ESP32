@@ -116,6 +116,9 @@ typedef enum
 #define FLASH_LSW_OFFTIME	"LSW_OFF_T"
 
 /* WireGuard flash storage keys */
+/* Last good Unix time (Hub has no PCF RTC; restore on boot for WireGuard). */
+#define FLASH_LAST_UNIX_TIME	"LAST_UNIX_T"
+
 #define FLASH_WIREGUARD_ENABLE	"WG_ENABLE"
 #define FLASH_WIREGUARD_PRIVATE_KEY "WG_PRIV_KEY"
 #define FLASH_WIREGUARD_PEER_PUBLIC_KEY "WG_PEER_PUB_KEY"

@@ -1178,7 +1178,7 @@ static esp_err_t hub_lte_pppos_request_status_refresh(const char *requester)
             ((now - *last_log_tick) >= pdMS_TO_TICKS(HUB_LTE_PPPOS_REFRESH_DEFER_LOG_MS))) {
             uint32_t elapsed_ms = (uint32_t)((now - s_lte_cell_recovery.last_full_refresh_tick) * portTICK_PERIOD_MS);
             uint32_t remaining_ms = elapsed_ms >= HUB_LTE_PPPOS_MODEM_REFRESH_MS ? 0U : HUB_LTE_PPPOS_MODEM_REFRESH_MS - elapsed_ms;
-            ESP_LOGI(TAG,
+            ESP_LOGD(TAG,
                      "A7608 full status refresh deferred: requester=%s remaining_ms=%lu min_interval_ms=%lu",
                      requester_text,
                      (unsigned long)remaining_ms,
@@ -1210,7 +1210,7 @@ static esp_err_t hub_lte_pppos_request_status_refresh(const char *requester)
     status = a7608_get_status();
     char age_text[16];
     hub_lte_pppos_format_status_age(status, age_text, sizeof(age_text));
-    ESP_LOGI(TAG,
+    ESP_LOGD(TAG,
              "A7608 preflight status: valid=%d age_ms=%s refresh=%s at=%d sim=%d csq=%d rssi_valid=%d creg=%d cereg=%d attached=%d cfun=%d registered=%d slot=%s sim1=%d sim2=%d requester=%s",
              status != NULL ? status->status_valid : 0,
              age_text,

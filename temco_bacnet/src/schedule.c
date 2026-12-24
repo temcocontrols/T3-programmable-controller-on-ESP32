@@ -13,7 +13,7 @@
 
 #if BAC_SCHEDULE
 /*
-reliable have following property
+reliable have following property  
 
 -present_value
 -description
@@ -34,13 +34,15 @@ reliable have following property
 */
 
 uint8_t  SCHEDULES;
-BACNET_DATE Start_Date;
-BACNET_DATE End_Date;
+/* Effective_Period is stored per schedule instance.
+   All-zero (month == 0) means not written yet -> read back as wildcard */
+BACNET_DATE Start_Date[MAX_SCHEDULES];
+BACNET_DATE End_Date[MAX_SCHEDULES];
 
 static
 #if ARM
- const
-#endif
+ const 
+#endif	
 int Properties_Required[] = {
     PROP_OBJECT_IDENTIFIER,
     PROP_OBJECT_NAME,
@@ -58,16 +60,16 @@ int Properties_Required[] = {
 };
 static
 #if ARM
- const
-#endif
+ const 
+#endif	
 int Properties_Optional[] = {
     PROP_WEEKLY_SCHEDULE,
     -1
 };
 static
 #if ARM
- const
-#endif
+ const 
+#endif	
 int Properties_Proprietary[] = {
     -1
 };
@@ -99,7 +101,7 @@ void Schedule_Property_Lists(const int **pRequired,
         *pOptional = Properties_Optional;
     if (pProprietary)
         *pProprietary = Properties_Proprietary;
-
+		
 }
 
 
@@ -118,7 +120,7 @@ bool Schedule_Valid_Instance(uint32_t object_instance)
 
 /* we simply have 0-n object instances. */
 unsigned Schedule_Count(void)
-{
+{	
 		return SCHEDULES;
 }
 
@@ -133,7 +135,7 @@ uint32_t Schedule_Instance_To_Index(
     unsigned object_instance)
 {
 
-	return object_instance - OBJECT_BASE;
+	return object_instance - OBJECT_BASE; 
 }
 
 
@@ -145,7 +147,7 @@ bool Schedule_Object_Name(
 		unsigned index = 0;
 
     index = Schedule_Instance_To_Index(object_instance);
-
+	
     if (object_instance < MAX_SCHEDULES) {
         status = characterstring_init_ansi(object_name, get_label(SCHEDULE,index));
     }
@@ -175,7 +177,7 @@ int Schedule_Encode_Property_APDU(
 		object_index = Schedule_Instance_To_Index(object_instance);
     switch (property) {
         case PROP_OBJECT_IDENTIFIER:
-            apdu_len =
+            apdu_len = 
                 encode_application_object_id(&apdu[0], OBJECT_SCHEDULE,
                 object_index);
             break;
@@ -196,7 +198,7 @@ int Schedule_Encode_Property_APDU(
         case PROP_PRESENT_VALUE:
             apdu_len =
                 encode_application_boolean(&apdu[0], Get_bacnet_value_from_buf(SCHEDULE,0,object_index)/*AI_Present_Value[object_index]*/);
-            break;
+            break;       
         case PROP_EVENT_STATE:
             apdu_len =
                 encode_application_enumerated(&apdu[0], EVENT_STATE_NORMAL);
@@ -204,34 +206,33 @@ int Schedule_Encode_Property_APDU(
         case PROP_OUT_OF_SERVICE:
             apdu_len = encode_application_boolean(&apdu[0], Get_Out_Of_Service(SCHEDULE,object_index));
             break;
-        case PROP_WEEKLY_SCHEDULE:
+        case PROP_WEEKLY_SCHEDULE:	
 				{
 						BACNET_TIME_VALUE array;
             if(array_index == 0)       /* count, always 7 */
 						{
-               // apdu_len = encode_application_unsigned(&apdu[0], 7);
-							apdu_len = 0;
+                apdu_len = encode_application_unsigned(&apdu[0], 7);
 						}
             else if (array_index == BACNET_ARRAY_ALL) { /* full array */
-
-                for (day = 0; day < 7; day++) {
+						
+                for (day = 0; day < 7; day++) { 
 									apdu_len += encode_opening_tag(&apdu[apdu_len], 0);
-                    for (i = 0; i < Get_TV_count(object_index,day); i++)
-									  {
-											array =  Get_Time_Value(object_index,day,i);
-
+                    for (i = 0; i < Get_TV_count(object_index,day); i++) 
+									  {											
+											array =  Get_Time_Value(object_index,day,i);										
+											
 											// to be fixed, array->value is not correct, have to define tag and Enumerated again.
 											// ????????
 											#if 1
 											array.Value.tag = 9;
 											array.Value.type.Enumerated = Get_WR_ON_OFF(object_index,day,i);//(i + 1) % 2;
-
+											
                        apdu_len +=
                             bacapp_encode_time_value(&apdu[apdu_len],
                             &array/*Get_Time_Value(object_index,day,i)*/);
 											#endif
-
-											#if 0// new
+											
+											#if 0// new 
 											apdu_len +=
                             bacapp_encode_time_value(&apdu[apdu_len],
                            array);
@@ -240,33 +241,33 @@ int Schedule_Encode_Property_APDU(
                     apdu_len += encode_closing_tag(&apdu[apdu_len], 0);
 
                 }
-            }
+            } 
 						else if (array_index <= 7) {      /* some array element */
-
-                int day = array_index - 1;
+							
+                int day = array_index - 1; 
                 apdu_len += encode_opening_tag(&apdu[apdu_len], 0);
                 for (i = 0; i < Get_TV_count(object_index,day)/*CurrentSC->Weekly_Schedule[day].TV_Count*/; i++) {
-
+                   
 									array =  Get_Time_Value(object_index,day,i);
 									#if 1
 											array.Value.tag = 9;
 											array.Value.type.Enumerated = Get_WR_ON_OFF(object_index,day,i);//(i + 1) % 2;
-
+											
                        apdu_len +=
                             bacapp_encode_time_value(&apdu[apdu_len],
                             &array/*Get_Time_Value(object_index,day,i)*/);
 									#endif
-
-								#if 0 // new
+									
+								#if 0 // new 
 									apdu_len +=
                         bacapp_encode_time_value(&apdu[apdu_len],
                         &array/*Get_Time_Value(object_index,day,i)*//*&CurrentSC->Weekly_Schedule[day].Time_Values[i]*/);
                 #endif
 								}
-
+								
                 apdu_len += encode_closing_tag(&apdu[apdu_len], 0);
             } else {    /* out of bounds */
-
+						
                 *error_class = ERROR_CLASS_PROPERTY;
                 *error_code = ERROR_CODE_INVALID_ARRAY_INDEX;
                 apdu_len = BACNET_STATUS_ERROR;
@@ -275,53 +276,25 @@ int Schedule_Encode_Property_APDU(
             break;
         case PROP_EFFECTIVE_PERIOD:
 				{
-// to be fixed, encode_bacnet_date cant run corrctly,?????????????
-
-//					apdu_len = encode_bacnet_date(&apdu[0], &Start_Date);
-//          apdu_len +=  encode_bacnet_date(&apdu[apdu_len], &End_Date);
-					apdu[0] = 0xa4;
-					apdu[1] = 0xff;
-					apdu[2] = 0xff;
-					apdu[3] = 0xff;
-					apdu[4] = 0xff;
-
-					apdu[5] = 0xa4;
-					apdu[6] = 0xff;
-					apdu[7] = 0xff;
-					apdu[8] = 0xff;
-					apdu[9] = 0xff;
-
-					apdu_len = 10;
-//					  if (Start_Date.year >= 1900) {
-//								apdu[0] = (uint8_t) (Start_Date.year - 1900);
-//						} else if (Start_Date.year < 0x100) {
-//								apdu[0] = (uint8_t) Start_Date.year;
-
-//						} else {
-//								/*
-//								 ** Don't try and guess what the user meant here. Just fail
-//								 */
-//								apdu_len = BACNET_STATUS_ERROR;
-//						}
-//						apdu[1] = Start_Date.month;
-//						apdu[2] = Start_Date.day;
-//						apdu[3] = Start_Date.wday;
-//
-//					  if (End_Date.year >= 1900) {
-//								apdu[4] = (uint8_t) (End_Date.year - 1900);
-//						} else if (End_Date.year < 0x100) {
-//								apdu[4] = (uint8_t) End_Date.year;
-
-//						} else {
-//								/*
-//								 ** Don't try and guess what the user meant here. Just fail
-//								 */
-//								apdu_len = BACNET_STATUS_ERROR;
-//						}
-//						apdu[5] = End_Date.month;
-//						apdu[6] = End_Date.day;
-//						apdu[7] = End_Date.wday;
-//						apdu_len = 8;
+					if ((object_index < MAX_SCHEDULES) &&
+						(Start_Date[object_index].month != 0) && (End_Date[object_index].month != 0)) {
+						apdu_len = encode_application_date(&apdu[0], &Start_Date[object_index]);
+						apdu_len += encode_application_date(&apdu[apdu_len], &End_Date[object_index]);
+					} else {
+						apdu[0] = 0xa4;
+						apdu[1] = 0xff;
+						apdu[2] = 0xff;
+						apdu[3] = 0xff;
+						apdu[4] = 0xff;
+						
+						apdu[5] = 0xa4;
+						apdu[6] = 0xff;
+						apdu[7] = 0xff;
+						apdu[8] = 0xff;
+						apdu[9] = 0xff;
+						
+						apdu_len = 10;
+					}
             break;
 				}
 	      case PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES:
@@ -352,8 +325,15 @@ int Schedule_Encode_Property_APDU(
                 encode_application_enumerated(&apdu[0], EVENT_STATE_NORMAL);
             break;
 				case PROP_EXCEPTION_SCHEDULE:  // fixed me
-
-					apdu_len = 0;
+					if (array_index == 0) {
+						apdu_len = encode_application_unsigned(&apdu[0], 0);
+					} else if (array_index == BACNET_ARRAY_ALL) {
+						apdu_len = 0;
+					} else {
+						*error_class = ERROR_CLASS_PROPERTY;
+						*error_code = ERROR_CODE_INVALID_ARRAY_INDEX;
+						apdu_len = BACNET_STATUS_ERROR;
+					}
 					break;
 				case PROP_PRIORITY_FOR_WRITING:
 						apdu_len =
@@ -367,14 +347,14 @@ int Schedule_Encode_Property_APDU(
     }
     /*  only array properties can have array options */
     if ((apdu_len >= 0) && (array_index != BACNET_ARRAY_ALL)) {
-			if(property != PROP_WEEKLY_SCHEDULE)  // added by chelsa
+			if ((property != PROP_WEEKLY_SCHEDULE) && (property != PROP_EXCEPTION_SCHEDULE))  // added by chelsa
 			{
         *error_class = ERROR_CLASS_PROPERTY;
         *error_code = ERROR_CODE_PROPERTY_IS_NOT_AN_ARRAY;
         apdu_len = -1;
 			}
     }
-
+	
     return apdu_len;
 }
 
@@ -390,13 +370,13 @@ bool Schedule_Write_Property(
     BACNET_APPLICATION_DATA_VALUE far value;
 		BACNET_TIME_VALUE far time_value;
     /* decode the some of the request */
-
-	  if(!IS_CONTEXT_SPECIFIC(*wp_data->application_data))
+	
+	  if((wp_data->application_data_len > 0) && !IS_CONTEXT_SPECIFIC(*wp_data->application_data))
 		{
 				len =
         bacapp_decode_application_data(wp_data->application_data,
         wp_data->application_data_len, &value);
-
+		
 
     /* FIXME: len < application_data_len: more data? */
 			if (len < 0) {
@@ -408,13 +388,14 @@ bool Schedule_Write_Property(
 
 			/*  only array properties can have array options */
 			if ((wp_data->object_property != PROP_EVENT_TIME_STAMPS) &&
+					(wp_data->object_property != PROP_WEEKLY_SCHEDULE) &&
 					(wp_data->array_index != BACNET_ARRAY_ALL)) {
 					wp_data->error_class = ERROR_CLASS_PROPERTY;
-					wp_data->error_code = ERROR_CODE_PROPERTY_IS_NOT_AN_ARRAY;
+					wp_data->error_code = ERROR_CODE_PROPERTY_IS_NOT_AN_ARRAY;						
 					return false;
 			}
 		}
-
+		
 		object_index = Schedule_Instance_To_Index(wp_data->object_instance);
     switch ((int) wp_data->object_property) {
         case PROP_PRESENT_VALUE:
@@ -430,53 +411,94 @@ bool Schedule_Write_Property(
 
             break;
 				// add it by chelsea
-				case PROP_WEEKLY_SCHEDULE:
-				{
+				case PROP_WEEKLY_SCHEDULE:   
+				{		
 					U16_T i = 0; // data_index
-					U8_T week = 0; // 0e 0f
-					U8_T len = 0;
-					week = 0;
+					U8_T week = 0; // 0..6 (Mon..Sun)
+					U8_T tv_index = 0;
+					U8_T tv_val = 0;
+					int tv_len = 0;
 
-					for(i = 0;i < wp_data->application_data_len;)
+					if (wp_data->array_index == BACNET_ARRAY_ALL) {
+						week = 0;
+					} else if ((wp_data->array_index >= 1) && (wp_data->array_index <= 7)) {
+						week = (U8_T)(wp_data->array_index - 1);
+					} else {
+						wp_data->error_class = ERROR_CLASS_PROPERTY;
+						wp_data->error_code = (wp_data->array_index == 0) ?
+							ERROR_CODE_WRITE_ACCESS_DENIED : ERROR_CODE_INVALID_ARRAY_INDEX;
+						return false;
+					}
+
+					for (i = 0; i < wp_data->application_data_len; )
 					{
-						if(wp_data->application_data[i] == 0x0E)  // start
-						{
-							len = 0;
-							Clear_Time_Value(object_index,week);
+						if (decode_is_opening_tag_number(&wp_data->application_data[i], 0))  // 0x0E start of day
+						{		
+							if (week >= 7) {
+								wp_data->error_class = ERROR_CLASS_PROPERTY;
+								wp_data->error_code = ERROR_CODE_INVALID_ARRAY_INDEX;
+								return false;
+							}
+							tv_index = 0;
+							Clear_Time_Value(object_index, week);
 							i++;
 						}
-						else if(wp_data->application_data[i] == 0x0F)
+						else if (decode_is_closing_tag_number(&wp_data->application_data[i], 0))  // 0x0F end of day
 						{
 							i++;
-							// set tv count
-							if(len % 7 == 0) // it is end
-							{
-//								Check_wr_time_on_off(object_index,week,1);
-								week++;
-								len = 0;
-							}
+							week++;
+							tv_index = 0;
 						}
 						else
 						{
-							if(len % 7 == 0)
-							{
-								bacapp_decode_time_value(&wp_data->application_data[i],&time_value);
-#if ARM
-								write_Time_Value(object_index,week,len / 7,time_value.Time.hour,time_value.Time.min,wp_data->application_data[i + 6]);
-#else
-								write_Time_Value(object_index,week,len / 7,time_value,wp_data->application_data[i + 6]);
-#endif
-
-								len += 7;
-								i += 7;
+							if (week >= 7) {
+								wp_data->error_class = ERROR_CLASS_PROPERTY;
+								wp_data->error_code = ERROR_CODE_INVALID_ARRAY_INDEX;
+								return false;
 							}
+							tv_len = bacapp_decode_time_value(&wp_data->application_data[i], &time_value);
+							if (tv_len <= 0) {
+								wp_data->error_class = ERROR_CLASS_PROPERTY;
+								wp_data->error_code = ERROR_CODE_INVALID_DATA_TYPE;
+								return false;
+							}
+
+							switch (time_value.Value.tag) {
+								case BACNET_APPLICATION_TAG_ENUMERATED:
+									tv_val = (U8_T)time_value.Value.type.Enumerated;
+									break;
+								case BACNET_APPLICATION_TAG_BOOLEAN:
+									tv_val = time_value.Value.type.Boolean ? 1 : 0;
+									break;
+								case BACNET_APPLICATION_TAG_UNSIGNED_INT:
+									tv_val = (U8_T)time_value.Value.type.Unsigned_Int;
+									break;
+								case BACNET_APPLICATION_TAG_SIGNED_INT:
+									tv_val = (time_value.Value.type.Signed_Int != 0) ? 1 : 0;
+									break;
+								case BACNET_APPLICATION_TAG_REAL:
+									tv_val = (time_value.Value.type.Real != 0.0f) ? 1 : 0;
+									break;
+								case BACNET_APPLICATION_TAG_NULL:
+								default:
+									tv_val = 0xff;
+									break;
+							}
+
+#if ARM
+							write_Time_Value(object_index, week, tv_index, time_value.Time.hour, time_value.Time.min, tv_val);
+#else
+							write_Time_Value(object_index, week, tv_index, time_value, tv_val);
+#endif
+							tv_index++;
+							i += (U16_T)tv_len;
 						}
 					}
 
           status = true;
 				}
 				break;
-				case PROP_OBJECT_NAME:
+				case PROP_OBJECT_NAME:	
 				if (value.tag == BACNET_APPLICATION_TAG_CHARACTER_STRING) {
 
 					write_bacnet_name_to_buf(SCHEDULE,wp_data->priority,object_index,value.type.Character_String.value);
@@ -484,7 +506,7 @@ bool Schedule_Write_Property(
             } else {
                 wp_data->error_class = ERROR_CLASS_PROPERTY;
                 wp_data->error_code = ERROR_CODE_INVALID_DATA_TYPE;
-            }
+            }						
 				break;
 				case PROP_DESCRIPTION:
 								if (value.tag == BACNET_APPLICATION_TAG_CHARACTER_STRING) {
@@ -495,9 +517,9 @@ bool Schedule_Write_Property(
             } else {
                 wp_data->error_class = ERROR_CLASS_PROPERTY;
                 wp_data->error_code = ERROR_CODE_INVALID_DATA_TYPE;
-            }
-				break;
-
+            }						
+				break;		
+						
         case PROP_OUT_OF_SERVICE:
 				if (value.tag == BACNET_APPLICATION_TAG_BOOLEAN) {
 
@@ -506,21 +528,50 @@ bool Schedule_Write_Property(
             } else {
                 wp_data->error_class = ERROR_CLASS_PROPERTY;
                 wp_data->error_code = ERROR_CODE_INVALID_DATA_TYPE;
-            }
-
-            break;
+            }				
+				
+            break; 
         case PROP_EFFECTIVE_PERIOD:
+            {
+                /* BACnetDateRange: two Application Date values, 5 bytes each */
+                BACNET_DATE start_date;
+                BACNET_DATE end_date;
+                int start_len = 0;
+                int end_len = 0;
 
-						len = decode_application_date(wp_data->application_data,&Start_Date);
-						len = decode_application_date(&wp_data->application_data[len],&End_Date);
-
-						if(len > 0)
-							status = true;
-
+                if (object_index >= MAX_SCHEDULES) {
+                    wp_data->error_class = ERROR_CLASS_OBJECT;
+                    wp_data->error_code = ERROR_CODE_UNKNOWN_OBJECT;
+                    break;
+                }
+                if (wp_data->application_data_len < 10) {
+                    wp_data->error_class = ERROR_CLASS_PROPERTY;
+                    wp_data->error_code = ERROR_CODE_INVALID_DATA_TYPE;
+                    break;
+                }
+                start_len = decode_application_date(
+                    &wp_data->application_data[0], &start_date);
+                if (start_len != 5) {
+                    wp_data->error_class = ERROR_CLASS_PROPERTY;
+                    wp_data->error_code = ERROR_CODE_INVALID_DATA_TYPE;
+                    break;
+                }
+                end_len = decode_application_date(
+                    &wp_data->application_data[start_len], &end_date);
+                if (end_len != 5) {
+                    wp_data->error_class = ERROR_CLASS_PROPERTY;
+                    wp_data->error_code = ERROR_CODE_INVALID_DATA_TYPE;
+                    break;
+                }
+                /* commit only after both dates decoded successfully */
+                Start_Date[object_index] = start_date;
+                End_Date[object_index] = end_date;
+                status = true;
+            }
             break;
 	      case PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES:
 						status = true;
-
+				
 //            for (i = 0; i < 1; i++) {
 //                apdu_len +=
 //                    bacapp_encode_device_obj_property_ref(&apdu[apdu_len],
@@ -528,17 +579,16 @@ bool Schedule_Write_Property(
 //            }
             break;
 				case PROP_EXCEPTION_SCHEDULE:// to be added
-
-						break;
 				case PROP_PRIORITY_FOR_WRITING:
-
-					break;
-      	case PROP_OBJECT_IDENTIFIER:
+      	case PROP_OBJECT_IDENTIFIER:         
         case PROP_OBJECT_TYPE:
         case PROP_STATUS_FLAGS:
         case PROP_EVENT_STATE:
-
-        case PROP_RELIABILITY:
+        
+        case PROP_RELIABILITY: 
+					wp_data->error_class = ERROR_CLASS_PROPERTY;
+					wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
+					break;
         default:
             wp_data->error_class = ERROR_CLASS_PROPERTY;
             wp_data->error_code = ERROR_CODE_UNKNOWN_PROPERTY;

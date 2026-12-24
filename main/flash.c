@@ -886,7 +886,8 @@ static void mqtt_config_set_defaults(void)
 	memset(&mqtt_point, 0, sizeof(mqtt_point));
 	mqtt_point.reg.enable = 0;
 	mqtt_point.reg.port = 1883;
-	strncpy(mqtt_point.reg.broker, "broker.hivemq.com", sizeof(mqtt_point.reg.broker) - 1);
+	/* strncpy(mqtt_point.reg.broker, "broker.hivemq.com", sizeof(mqtt_point.reg.broker) - 1); */
+	strncpy(mqtt_point.reg.broker, "broker.emqx.io", sizeof(mqtt_point.reg.broker) - 1);
 	strncpy(mqtt_point.reg.client_id, "temco_hub", sizeof(mqtt_point.reg.client_id) - 1);
 	strncpy(mqtt_point.reg.pub_topic, "temco/test/hub/pub", sizeof(mqtt_point.reg.pub_topic) - 1);
 	strncpy(mqtt_point.reg.sub_topic, "temco/test/hub/sub", sizeof(mqtt_point.reg.sub_topic) - 1);
@@ -951,7 +952,14 @@ esp_err_t load_mqtt_config_from_flash(void)
 			mqtt_point.reg.port = 1883;
 		}
 		if (mqtt_point.reg.broker[0] == '\0') {
-			strncpy(mqtt_point.reg.broker, "broker.hivemq.com", sizeof(mqtt_point.reg.broker) - 1);
+			/* strncpy(mqtt_point.reg.broker, "broker.hivemq.com", sizeof(mqtt_point.reg.broker) - 1); */
+			strncpy(mqtt_point.reg.broker, "broker.emqx.io", sizeof(mqtt_point.reg.broker) - 1);
+		} else if (strcmp(mqtt_point.reg.broker, "broker.hivemq.com") == 0) {
+			/* HiveMQ often unreachable without VPN; migrate stored default. */
+			strncpy(mqtt_point.reg.broker, "broker.emqx.io", sizeof(mqtt_point.reg.broker) - 1);
+			mqtt_point.reg.broker[sizeof(mqtt_point.reg.broker) - 1] = '\0';
+			nvs_set_blob(my_handle, FLASH_MQTT_BLOB, mqtt_point.all, sizeof(mqtt_point.all));
+			nvs_commit(my_handle);
 		}
 		if (mqtt_point.reg.pub_topic[0] == '\0') {
 			strncpy(mqtt_point.reg.pub_topic, "temco/test/hub/pub", sizeof(mqtt_point.reg.pub_topic) - 1);
@@ -1379,7 +1387,7 @@ esp_err_t save_point_info(uint8_t point_type)
 	{
 		//if(loop == point_type)
 		{
-			uint8_t *tempbuf = NULL;
+			void *tempbuf = NULL;
 			ptr_flash.table = loop;
 			ptr_flash.len = Flash_Position[loop].len;
 
@@ -1409,9 +1417,9 @@ esp_err_t save_point_info(uint8_t point_type)
 				}
 			}
 			else
-				tempbuf = (uint8_t*)malloc(ptr_flash.len);
+				tempbuf = malloc(ptr_flash.len);
 #else
-			tempbuf = (uint8_t*)malloc(ptr_flash.len);
+			tempbuf = malloc(ptr_flash.len);
 #endif
 			switch(loop)
 			{
@@ -2068,7 +2076,7 @@ void read_point_info(void)
 	U8_T loop,i;
 	U8_T page;
 	uint8_t  err = 0xff;
-	uint8_t *tempbuf = NULL;
+	void *tempbuf = NULL;
 	uint8_t apply_defaults = 0;
 
 	for(loop = 0;loop < MAX_POINT_TYPE;loop++)
@@ -2119,11 +2127,11 @@ void read_point_info(void)
 		}
 		else
 		{
-			tempbuf = (uint8_t*)malloc(Flash_Position[loop].len);
+			tempbuf = malloc(Flash_Position[loop].len);
 
 		}
 #else
-		tempbuf = (uint8_t*)malloc(Flash_Position[loop].len);
+		tempbuf = malloc(Flash_Position[loop].len);
 #endif
 
 		err = esp_partition_read(partition, Flash_Position[loop].addr, tempbuf, Flash_Position[loop].len);

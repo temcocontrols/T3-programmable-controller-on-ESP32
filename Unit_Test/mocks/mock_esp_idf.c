@@ -165,8 +165,14 @@ int nvs_get_u8(nvs_handle_t handle, const char* key, uint8_t* out_value) {
     if (out_value) *out_value = 0;
     return ESP_OK;
 }
+const char *mock_saved_uint8_key;
+uint8_t mock_saved_uint8_value;
+unsigned int mock_saved_uint8_count;
 int nvs_set_u8(nvs_handle_t handle, const char* key, uint8_t value) {
-    (void)handle; (void)key; (void)value;
+    (void)handle;
+    mock_saved_uint8_key = key;
+    mock_saved_uint8_value = value;
+    mock_saved_uint8_count++;
     return ESP_OK;
 }
 int nvs_get_blob(nvs_handle_t handle, const char* key, void* out_value, size_t* length) {
@@ -180,8 +186,14 @@ int nvs_get_blob(nvs_handle_t handle, const char* key, void* out_value, size_t* 
     }
     return ESP_OK;
 }
+const char *mock_nvs_blob_key;
+const void *mock_nvs_blob_value;
+size_t mock_nvs_blob_length;
 int nvs_set_blob(nvs_handle_t handle, const char* key, const void* value, size_t length) {
-    (void)handle; (void)key; (void)value; (void)length;
+    (void)handle;
+    mock_nvs_blob_key = key;
+    mock_nvs_blob_value = value;
+    mock_nvs_blob_length = length;
     return ESP_OK;
 }
 int nvs_commit(nvs_handle_t handle) { (void)handle; return ESP_OK; }
@@ -193,6 +205,10 @@ static esp_partition_t dummy_partition = {
     .address = 0x10000,
     .size = 0x20000
 };
+uint8_t mock_partition_fill = 0;
+uint32_t mock_partition_data_offset = 0;
+const void *mock_partition_data = NULL;
+size_t mock_partition_data_size = 0;
 
 const esp_partition_t* esp_partition_find_first(esp_partition_type_t type, esp_partition_subtype_t subtype, const char* label) {
     (void)type; (void)subtype; (void)label;
@@ -210,9 +226,13 @@ esp_err_t esp_partition_write(const esp_partition_t* partition, uint32_t dst_off
 }
 
 esp_err_t esp_partition_read(const esp_partition_t* partition, uint32_t src_offset, void* dst, uint32_t size) {
-    (void)partition; (void)src_offset; (void)dst; (void)size;
+    (void)partition;
     if (dst) {
-        memset(dst, 0, size);
+        memset(dst, mock_partition_fill, size);
+        if (mock_partition_data && src_offset == mock_partition_data_offset &&
+            size <= mock_partition_data_size) {
+            memcpy(dst, mock_partition_data, size);
+        }
     }
     return ESP_OK;
 }

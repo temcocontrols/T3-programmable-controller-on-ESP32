@@ -2,6 +2,7 @@
 #define TEMCO_DYNAMIC_DISPLAY_API_H
 
 #include "esp_err.h"
+#include "esp_http_server.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -17,6 +18,12 @@ extern "C" {
  * @return esp_err_t ESP_OK on success
  */
 esp_err_t dynamic_display_api_start(void);
+
+/**
+ * @brief Initialize screen store and register /api/eez-device handlers
+ *        onto an existing HTTP server (shared with the five-page Web UI).
+ */
+esp_err_t dynamic_display_api_register_handlers(httpd_handle_t server);
 
 /**
  * @brief Stops the Dynamic Display REST API server.

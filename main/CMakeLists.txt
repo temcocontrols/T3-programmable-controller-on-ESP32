@@ -21,6 +21,7 @@ idf_component_register(		SRCS
 							"HUB_Module/hub_network_manager.c"
 							"HUB_Module/hub_w5500.c"
 							"flash.c"
+							"bacnet_link_glue.c"
 							"pro_info.c"
 #							"scd40.c"
 							"store.c"
@@ -77,8 +78,9 @@ idf_component_register(		SRCS
 							"usb_cdc.c"
 							"WireGuard_App/WireGuard_App.c"
 							"wifi_web_server.c"
+							"web_ui/web_api.c"
 
-						#	EMBED_TXTFILES server_root_cert.pem esp_logo.png
+						EMBED_TXTFILES "web_ui/index.html"
 #							EMBED_TXTFILES ${project_dir}/server_certs/smtp2go.crt
 			INCLUDE_DIRS "."
 							"HUB_Module"
@@ -86,6 +88,7 @@ idf_component_register(		SRCS
 							"TemcoScreen"
 							"Mqtt_Handler"
 							"WireGuard_App"
+							"web_ui"
 			REQUIRES app_update
 						driver
 						esp_adc
@@ -115,7 +118,6 @@ idf_component_register(		SRCS
 						mbedtls
 						nvs_flash
 						spi_flash
-						temco_IO_control
 						temco_bacnet
 						temco_dynamic_display
 						esp_wireguard

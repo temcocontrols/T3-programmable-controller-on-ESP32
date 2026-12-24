@@ -14,6 +14,7 @@
 #include <time.h>
 #include <sys/time.h>
 #include <esp_log.h>
+#include <esp_random.h>
 #include <esp_wifi.h>
 #include <esp_netif.h>
 #include <esp_event.h>
@@ -22,6 +23,7 @@
 #include <lwip/netdb.h>
 #include <lwip/inet.h>
 #include <ping/ping_sock.h>
+#include <mbedtls/base64.h>
 #include "hub_network_manager.h" /* before define.h/user_data.h (#pragma pack(1)) */
 #include "define.h"
 #include "flash.h"
@@ -29,6 +31,94 @@
 #include "rtc.h"
 #include "sntp_app.h"
 #include "user_data.h"
+
+/* Linked from components/esp_wireguard (x25519.c). */
+extern int x25519(uint8_t *out, const uint8_t *scalar, const uint8_t *x1, int clamp);
+
+static void wireguard_clamp_key(uint8_t key[32])
+{
+    key[0] &= 248;
+    key[31] = (key[31] & 127) | 64;
+}
+
+static esp_err_t wireguard_key_to_b64(const uint8_t key[32], char *out, size_t out_len)
+{
+    size_t olen = 0;
+    if (!out || out_len < 45) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (mbedtls_base64_encode((unsigned char *)out, out_len, &olen, key, 32) != 0) {
+        return ESP_FAIL;
+    }
+    out[olen] = '\0';
+    return ESP_OK;
+}
+
+static esp_err_t wireguard_b64_to_key(const char *b64, uint8_t key[32])
+{
+    size_t olen = 0;
+    if (!b64 || b64[0] == '\0') {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (mbedtls_base64_decode(key, 32, &olen, (const unsigned char *)b64, strlen(b64)) != 0) {
+        return ESP_FAIL;
+    }
+    if (olen != 32) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    return ESP_OK;
+}
+
+esp_err_t wireguard_app_public_from_private(const char *private_b64,
+                                            char *public_b64, size_t public_b64_len)
+{
+    uint8_t priv[32];
+    uint8_t pub[32];
+    static const uint8_t basepoint[32] = { 9 };
+
+    if (wireguard_b64_to_key(private_b64, priv) != ESP_OK) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (x25519(pub, priv, basepoint, 1) != 0) {
+        return ESP_FAIL;
+    }
+    return wireguard_key_to_b64(pub, public_b64, public_b64_len);
+}
+
+esp_err_t wireguard_app_generate_device_keys(char *private_b64, size_t private_b64_len,
+                                             char *public_b64, size_t public_b64_len)
+{
+    uint8_t priv[32];
+    uint8_t pub[32];
+    static const uint8_t basepoint[32] = { 9 };
+
+    if (!private_b64 || !public_b64) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_fill_random(priv, sizeof(priv));
+    wireguard_clamp_key(priv);
+    if (x25519(pub, priv, basepoint, 1) != 0) {
+        return ESP_FAIL;
+    }
+    if (wireguard_key_to_b64(priv, private_b64, private_b64_len) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    if (wireguard_key_to_b64(pub, public_b64, public_b64_len) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+esp_err_t wireguard_app_generate_psk(char *psk_b64, size_t psk_b64_len)
+{
+    uint8_t key[32];
+    if (!psk_b64) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_fill_random(key, sizeof(key));
+    return wireguard_key_to_b64(key, psk_b64, psk_b64_len);
+}
 
 extern  EventGroupHandle_t s_wifi_event_group;
 
@@ -645,9 +735,30 @@ void wireguard_gateway_task(void *pvParameters)
 
         if (!want_on) {
             if (s_wait_cfg_log == 0) {
+                bool has_priv = wireguard_buffer_has_text(
+                    wireguard_point.reg.wireguard_private_key,
+                    sizeof(wireguard_point.reg.wireguard_private_key));
+                bool has_pub = wireguard_buffer_has_text(
+                    wireguard_point.reg.wireguard_peer_public_key,
+                    sizeof(wireguard_point.reg.wireguard_peer_public_key));
+                bool has_local =
+                    (wireguard_point.reg.wireguard_local_ip[0] |
+                     wireguard_point.reg.wireguard_local_ip[1] |
+                     wireguard_point.reg.wireguard_local_ip[2] |
+                     wireguard_point.reg.wireguard_local_ip[3]) != 0;
+                bool has_peer =
+                    (wireguard_point.reg.wireguard_peer_ip[0] |
+                     wireguard_point.reg.wireguard_peer_ip[1] |
+                     wireguard_point.reg.wireguard_peer_ip[2] |
+                     wireguard_point.reg.wireguard_peer_ip[3]) != 0;
                 ESP_LOGW(TAG,
-                         "WireGuard not started: config incomplete (enable=%u)",
-                         (unsigned)wireguard_point.reg.wireguard_enable);
+                         "WireGuard config incomplete (enable=%u): priv=%d pub=%d local_ip=%d peer_ip=%d port=%u",
+                         (unsigned)wireguard_point.reg.wireguard_enable,
+                         has_priv ? 1 : 0,
+                         has_pub ? 1 : 0,
+                         has_local ? 1 : 0,
+                         has_peer ? 1 : 0,
+                         (unsigned)wireguard_point.reg.wireguard_port);
                 s_wait_cfg_log = 10;
             } else {
                 s_wait_cfg_log--;

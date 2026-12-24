@@ -700,7 +700,7 @@ static void udp_scan_task(void *pvParameters)
                   strncpy(scan_dest_str, addr_str, sizeof(scan_dest_str) - 1);
                }
 
-               ESP_LOGI(UDP_TASK_TAG, "udp1234 rx %d cmd=0x%02x from %s:%u wg=%d bc=%d",
+               ESP_LOGD(UDP_TASK_TAG, "udp1234 rx %d cmd=0x%02x from %s:%u wg=%d bc=%d",
                         len, (len > 0) ? (uint8_t)rx_buffer[0] : 0, addr_str, scan_src_port,
                         (int)wireguard_app_is_ready(), flag_boardcast);
                if(rx_buffer[0] == 0x64)
@@ -714,7 +714,7 @@ static void udp_scan_task(void *pvParameters)
                   {
                 	  scan_sent = sendto(sock, (uint8_t *)&Scan_Infor, sizeof(STR_SCAN_CMD), 0, (struct sockaddr *)&source_addr, sizeof(source_addr));
                   }
-                  ESP_LOGI(UDP_TASK_TAG,
+                  ESP_LOGD(UDP_TASK_TAG,
                            "udp1234 cmd=0x64 dest=%s send=%d errno=%d adv=%u.%u.%u.%u",
                            scan_dest_str, scan_sent, (scan_sent < 0) ? errno : 0,
                            (unsigned)Scan_Infor.ipaddr[0], (unsigned)Scan_Infor.ipaddr[1],
@@ -1111,11 +1111,11 @@ int Modbus_Tcp(uint16_t len, int sock, U8_T *rx_buffer)
 
 	if (frames > 1)
 	{
-		ESP_LOGI(TCP_TASK_TAG, "modbus handled %d frames in %u-byte tcp read", frames, len);
+		ESP_LOGD(TCP_TASK_TAG, "modbus handled %d frames in %u-byte tcp read", frames, len);
 	}
 	else if (frames == 0 && len > 0)
 	{
-		ESP_LOGW(TCP_TASK_TAG, "modbus no complete frame in %u bytes", len);
+		ESP_LOGD(TCP_TASK_TAG, "modbus no complete frame in %u bytes", len);
 	}
 	return last_ok;
 }
@@ -1221,7 +1221,7 @@ void tcp_server_handle(void *args, int task_index)
 	}
 
 	int len;
-	ESP_LOGI(TCP_TASK_TAG, "tcp%d start %s:%d sock=%d wg=%d ka=%d/%d/%d",
+	ESP_LOGD(TCP_TASK_TAG, "tcp%d start %s:%d sock=%d wg=%d ka=%d/%d/%d",
 	         task_index, remoteInfo.remoteIp, remoteInfo.remotePort, remoteInfo.sock,
 	         (int)wireguard_app_is_ready(), keepIdle, keepInterval, keepCount);
 	for(;;)
@@ -1252,7 +1252,7 @@ void tcp_server_handle(void *args, int task_index)
 
 			if(len > 0)
 			{flagLED_ether_rx = 1;ether_rx += len;
-				ESP_LOGI(TCP_TASK_TAG, "tcp%d recv %d from %s:%d first=%02x",
+				ESP_LOGD(TCP_TASK_TAG, "tcp%d recv %d from %s:%d first=%02x",
 				         task_index, len, remoteInfo.remoteIp, remoteInfo.remotePort,
 				         (uint8_t)rx_buffer[task_index][0]);
 				ret = Modbus_Tcp(len,remoteInfo.sock,rx_buffer[task_index]);
@@ -1266,14 +1266,14 @@ void tcp_server_handle(void *args, int task_index)
 			}
 			else if(len == 0)
 			{
-				ESP_LOGW(TCP_TASK_TAG, "tcp%d closed by %s:%d",
+				ESP_LOGD(TCP_TASK_TAG, "tcp%d closed by %s:%d",
 				         task_index, remoteInfo.remoteIp, remoteInfo.remotePort);
 				debug_print("Connection closed",task_index);
 				break;
 			}
 			else
 			{
-				ESP_LOGW(TCP_TASK_TAG, "tcp%d lost %s:%d errno=%d",
+				ESP_LOGD(TCP_TASK_TAG, "tcp%d lost %s:%d errno=%d",
 				         task_index, remoteInfo.remoteIp, remoteInfo.remotePort, errno);
 				debug_print("Connection lost",task_index);
 				break;
@@ -1281,7 +1281,7 @@ void tcp_server_handle(void *args, int task_index)
 		}
 		else
 		{
-			ESP_LOGW(TCP_TASK_TAG, "tcp%d Read Timeout %s:%d",
+			ESP_LOGD(TCP_TASK_TAG, "tcp%d Read Timeout %s:%d",
 			         task_index, remoteInfo.remoteIp, remoteInfo.remotePort);
 			debug_print("Read Timeout ",task_index);
             break;
@@ -1504,7 +1504,7 @@ static void tcp_server_task(void *pvParameters)
 					remoteInfo.sa_familyType = PF_INET6;
 				}
 				remoteInfo.remotePort = ntohs(sourceAddr.sin6_port);
-				ESP_LOGI(TCP_TASK_TAG, "accept %s:%d sock=%d wg=%d",
+				ESP_LOGD(TCP_TASK_TAG, "accept %s:%d sock=%d wg=%d",
 				         remoteInfo.remoteIp, remoteInfo.remotePort, remoteInfo.sock,
 				         (int)wireguard_app_is_ready());
 
@@ -1989,9 +1989,7 @@ void set_default_parameters(void)
 	save_uint16_to_flash(FLASH_WRITE_FLASH,0);
 	save_uint8_to_flash(FLASH_FIX_COM_CONFIG,1);
 #if NEW_IO
-	new_inputs = NULL;
-	new_outputs = NULL;
-	new_vars = NULL;
+	bacnet_io_buffers_bind();
 #endif
 	Bacnet_Initial_Data();
 
@@ -2496,6 +2494,8 @@ extern uint16_t current_page;
 esp_err_t save_point_info(uint8_t point_type);
 #define TIMER_INTERVAL 10
 #define TIMER_LED_INTERVAL 100
+/* HUB-only heartbeat LED. GPIO46 is LCD backlight on TSTAT11 — do not use there. */
+#define HUB_HEARTBEAT_GPIO GPIO_NUM_46
 void wifi_Test(void);
 void Check_change_uart(void);
 void check_modbus_slave(void);
@@ -2777,6 +2777,8 @@ void Timer_task(void *pvParameters)
 	TickType_t xLastWakeTime = xTaskGetTickCount();
 	uint16_t count = 0;
 	uint16_t count_1s = 0;
+	uint8_t hub_heartbeat_level = 0;
+	TickType_t hub_heartbeat_last_tick = 0;
 	timezone = 800;
 	Daylight_Saving_Time = 0;
 	if((Modbus.mini_type != PROJECT_HUB) && (Modbus.mini_type != PROJECT_FAN_MODULE)&&(Modbus.mini_type != PROJECT_TRANSDUCER)&&(Modbus.mini_type != PROJECT_POWER_METER)
@@ -2804,6 +2806,19 @@ void Timer_task(void *pvParameters)
 	//Rtc_Set(22,4,26,9,40,10,0); // to be deleted
 	if(Modbus.mini_type == PROJECT_LIGHT_PWM)
 		Light_PWM_Init();
+
+	if(Modbus.mini_type == PROJECT_HUB)
+	{
+		gpio_config_t hb_conf = {
+			.pin_bit_mask = (1ULL << HUB_HEARTBEAT_GPIO),
+			.mode = GPIO_MODE_OUTPUT,
+			.pull_up_en = GPIO_PULLUP_DISABLE,
+			.pull_down_en = GPIO_PULLDOWN_DISABLE,
+			.intr_type = GPIO_INTR_DISABLE,
+		};
+		gpio_config(&hb_conf);
+		gpio_set_level(HUB_HEARTBEAT_GPIO, 0);
+	}
 
 	for (;;)
 	{// 10ms
@@ -2875,6 +2890,19 @@ void Timer_task(void *pvParameters)
 		if(Modbus.mini_type == MINI_TSTAT11)
 		{
 			tstat11_occ_update();
+		}
+
+		if(Modbus.mini_type == PROJECT_HUB)
+		{
+			/* Real 1 s on / 1 s off (do not use system_timer — Timer_task period is tick-based). */
+			TickType_t now = xTaskGetTickCount();
+			if((hub_heartbeat_last_tick == 0) ||
+			   ((now - hub_heartbeat_last_tick) >= pdMS_TO_TICKS(1000)))
+			{
+				hub_heartbeat_last_tick = now;
+				hub_heartbeat_level = !hub_heartbeat_level;
+				gpio_set_level(HUB_HEARTBEAT_GPIO, hub_heartbeat_level);
+			}
 		}
 
 		if(system_timer % 1000  == 0) // 1000ms,  only for test
@@ -4584,9 +4612,9 @@ void Bacnet_Control(void *pvParameters)
 	Email_Setting.reg.smtp_ip[2] = 0;
 	Email_Setting.reg.smtp_ip[3] = 7;
 	Email_Setting.reg.smtp_port = 25;
-	memcpy(Email_Setting.reg.email_address,"chelsea@temcocontrols.com",26);
-	memcpy(Email_Setting.reg.To1Addr,"chelsea@temcocontrols.com",26);
-	memcpy(Email_Setting.reg.password,"u6flh?lO",9);*/
+	memcpy(Email_Setting.reg.email_address,"user1@emailaddress.com",26);
+	memcpy(Email_Setting.reg.To1Addr,"user1@emailaddress.com",26);
+	memcpy(Email_Setting.reg.password,"emailpass",9);*/
 	Email_Setting.reg.secure_connection_type = 0; // no ssl
 //	Email_Setting.reg.smtp_type = 1;
 	flag_sendemail = 0;
@@ -4793,7 +4821,7 @@ static void hub_lte_process_task(void *pvParameters)
 					} else {
 						start_called = true;
 					}
-				} else if ((process_count == 0U) || ((process_count % 10U) == 0U)) {
+				} else if ((process_count == 0U) || ((process_count % 60U) == 0U)) {
 					ESP_LOGI(TCP_TASK_TAG,
 							 "PPPoS waiting: ready=0 reason=%s sim=%d apn=%s",
 							 preflight_reason,
@@ -4804,14 +4832,20 @@ static void hub_lte_process_task(void *pvParameters)
 
 			esp_err_t ret = hub_module_process();
 			process_count++;
-			if ((ret != ESP_OK) || (process_count == 1U) || ((process_count % 10U) == 0U)) {
-				ESP_LOG_LEVEL((ret == ESP_OK) ? ESP_LOG_INFO : ESP_LOG_WARN,
-							  TCP_TASK_TAG,
-							  "hub_module_process tick=%lu ret=%s ppp_state=%s active=%s",
-							  (unsigned long)process_count,
-							  esp_err_to_name(ret),
-							  hub_lte_pppos_state_name(hub_lte_pppos_get_state()),
-							  hub_module_active_interface_name());
+			if (ret != ESP_OK) {
+				ESP_LOGW(TCP_TASK_TAG,
+						 "hub_module_process tick=%lu ret=%s ppp_state=%s active=%s",
+						 (unsigned long)process_count,
+						 esp_err_to_name(ret),
+						 hub_lte_pppos_state_name(hub_lte_pppos_get_state()),
+						 hub_module_active_interface_name());
+			} else if ((process_count == 1U) || ((process_count % 60U) == 0U)) {
+				ESP_LOGD(TCP_TASK_TAG,
+						 "hub_module_process tick=%lu ret=%s ppp_state=%s active=%s",
+						 (unsigned long)process_count,
+						 esp_err_to_name(ret),
+						 hub_lte_pppos_state_name(hub_lte_pppos_get_state()),
+						 hub_module_active_interface_name());
 			}
 		}
 		vTaskDelay(pdMS_TO_TICKS(1000));
@@ -4829,6 +4863,9 @@ void app_main()
 	SW_REV = SOFTREV;
 	count_reboot = 0;
 	Set_Device_Stage(DEVICE_STAGE_INIT);
+#if NEW_IO
+	bacnet_io_buffers_bind();
+#endif
 	Bacnet_Initial_Data();
 	read_default_from_flash();
 
@@ -5013,6 +5050,11 @@ void app_main()
  #if 1
  	xTaskCreate(Timer_task,"timer_task",6000, NULL, 13, &main_task_handle[13]);
 #endif
+
+	/* Hub has no PCF RTC — restore last NTP time so WireGuard is not stuck at 1970. */
+	if (Modbus.mini_type == PROJECT_HUB) {
+		sntp_restore_cached_time();
+	}
 
 	/* WireGuard manager: starts gateway task only when Modbus enable is set */
 	if(Modbus.mini_type == PROJECT_WIREGUARD_GATEWAY || Modbus.mini_type == MINI_TSTAT11)

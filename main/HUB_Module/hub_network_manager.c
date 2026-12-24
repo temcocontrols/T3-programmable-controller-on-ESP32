@@ -106,6 +106,7 @@ static void hub_network_manager_log_status(void)
 static void hub_network_manager_apply_active_route(void)
 {
     esp_netif_t *active_netif = NULL;
+    const char *route_name = NULL;
 
     /* Overlay tunnel owns the default route once the peer is up. */
     if (wireguard_app_is_ready()) {
@@ -114,8 +115,21 @@ static void hub_network_manager_apply_active_route(void)
 
     if (s_network_status.active_interface == HUB_NETWORK_INTERFACE_ETHERNET) {
         active_netif = s_eth_netif;
+        route_name = "ethernet";
     } else if (s_network_status.active_interface == HUB_NETWORK_INTERFACE_LTE) {
         active_netif = s_lte_netif;
+        route_name = "lte";
+    } else {
+        /* No proven ETH/LTE WAN — keep/restore Wi-Fi so NTP and WG underlay work. */
+        esp_netif_t *wifi = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+        esp_netif_ip_info_t ip = {0};
+        if (wifi != NULL &&
+            esp_netif_is_netif_up(wifi) &&
+            esp_netif_get_ip_info(wifi, &ip) == ESP_OK &&
+            ip.ip.addr != 0) {
+            active_netif = wifi;
+            route_name = "wifi";
+        }
     }
 
     if (active_netif == NULL) {
@@ -130,15 +144,13 @@ static void hub_network_manager_apply_active_route(void)
     if (ret != ESP_OK) {
         ESP_LOGW(TAG,
                  "[HUB][WAN] default route update failed: interface=%s error=%s",
-                 hub_network_manager_interface_name(s_network_status.active_interface),
+                 route_name ? route_name : "unknown",
                  esp_err_to_name(ret));
         return;
     }
 
     s_applied_default_netif = active_netif;
-    ESP_LOGI(TAG,
-             "[HUB][WAN] active interface=%s",
-             hub_network_manager_interface_name(s_network_status.active_interface));
+    ESP_LOGI(TAG, "[HUB][WAN] active interface=%s", route_name ? route_name : "unknown");
 }
 
 static void hub_network_manager_refresh_active_interface(void)

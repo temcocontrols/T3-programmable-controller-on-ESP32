@@ -18,6 +18,7 @@
 #include "esp_netif_ip_addr.h"
 #include "wifi_web_server.h"
 #include "modbus.h"
+#include "hub_network_manager.h"
 
 static const char *TAG = "WIFI";
 
@@ -204,18 +205,24 @@ static void wifi_event_handler(
                 wifi_retry_count = 0;
                 SSID_Info.IP_Wifi_Status = WIFI_NORMAL;
 
+                /* Hub: if ETH is unproven, restore Wi-Fi as default WAN for NTP. */
+                if (Modbus.mini_type == PROJECT_HUB) {
+                    hub_network_manager_select_active_interface();
+                }
+
                 if (s_wifi_event_group)
                     xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
 
-                /* Match TSTAT11: after STA has LAN IP, drop SoftAP so T3000
-                 * discovers/connects on the STA interface (not 192.168.4.1). */
-                wifi_web_server_stop();
+                /* Keep five-page Web UI on STA LAN IP. SoftAP is dropped so
+                 * T3000 discovers/connects on the STA interface (not 192.168.4.1). */
+                init_mdns_service();
+                wifi_web_server_start_deferred();
                 {
                     wifi_mode_t mode;
                     esp_wifi_get_mode(&mode);
                     if (mode == WIFI_MODE_APSTA) {
                         esp_wifi_set_mode(WIFI_MODE_STA);
-                        ESP_LOGI(TAG, "STA got IP; SoftAP stopped (TSTAT11-compatible)");
+                        ESP_LOGI(TAG, "STA got IP; SoftAP stopped, Web UI stays on LAN IP");
                     }
                 }
 
@@ -469,6 +476,10 @@ void wifi_init_sta(void)
 
 	    if (bits & WIFI_CONNECTED_BIT) {
 	        debug_info("wifi connected");
+	        wifi_web_server_start();
+	        ESP_LOGE(TAG, "Web UI: http://%u.%u.%u.%u/",
+	                 SSID_Info.ip_addr[0], SSID_Info.ip_addr[1],
+	                 SSID_Info.ip_addr[2], SSID_Info.ip_addr[3]);
 	    } else if (bits & WIFI_FAIL_BIT) {
 	        debug_info("wifi failed - starting SoftAP");
 	        wifi_start_softap();

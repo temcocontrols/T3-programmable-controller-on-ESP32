@@ -52,9 +52,9 @@ extern char debug_array[100];
 /* Constants that are configurable in menuconfig */
 //#define MAIL_SERVER         "192.168.0.7"//CONFIG_SMTP_SERVER ��192.168.0.7��
 //#define MAIL_PORT           "25"//CONFIG_SMTP_PORT_NUMBER
-//#define SENDER_MAIL         "chelsea@temcocontrols.com"//CONFIG_SMTP_SENDER_MAIL ��chelsea@temcocontrols.com��
-//#define SENDER_PASSWORD     "u6flh?lO"//"GhyR$d@!@" //CONFIG_SMTP_SENDER_PASSWORD
-//#define RECIPIENT_MAIL      "chelsea@temcocontrols.com"//CONFIG_SMTP_RECIPIENT_MAIL
+//#define SENDER_MAIL         "user1@emailaddress.com"//CONFIG_SMTP_SENDER_MAIL ��user1@emailaddress.com��
+//#define SENDER_PASSWORD     "emailpass"//"GhyR$d@!@" //CONFIG_SMTP_SENDER_PASSWORD
+//#define RECIPIENT_MAIL      "user1@emailaddress.com"//CONFIG_SMTP_RECIPIENT_MAIL
 
 char mail_server[sizeof(Email_Setting.reg.smtp_domain)];
 char mail_port[10];
@@ -74,9 +74,9 @@ void debug_info(char *string);
 #if 0 // SSL
 #define MAIL_SERVER1         "mail.smtp2go.com"//CONFIG_SMTP_SERVER ��192.168.0.7��
 #define MAIL_PORT1           "2525"//CONFIG_SMTP_PORT_NUMBER
-#define SENDER_MAIL1         "T3@temcocontrols.com"//CONFIG_SMTP_SENDER_MAIL ��chelsea@temcocontrols.com��
+#define SENDER_MAIL1         "T3@temcocontrols.com"//CONFIG_SMTP_SENDER_MAIL ��user1@emailaddress.com��
 #define SENDER_PASSWORD1     "aHRwODV4eW1qcHcw" //CONFIG_SMTP_SENDER_PASSWORD
-#define RECIPIENT_MAIL1      "chelsea@temcocontrols.com"//CONFIG_SMTP_RECIPIENT_MAIL
+#define RECIPIENT_MAIL1      "user1@emailaddress.com"//CONFIG_SMTP_RECIPIENT_MAIL
 
 
 #define SERVER_USES_STARTSSL 	0//1
@@ -604,9 +604,9 @@ void smtp_client_task_nossl(char *message)
 
 	//snprintf(mail_server,20,"192.168.0.7");
 	//snprintf(mail_port,5,"502");
-	//snprintf(sender_mail,60,"chelsea@temcocontrols.com");
-	//snprintf(recipient_mail,60,"chelsea@temcocontrols.com");
-	//snprintf(sender_password,60,"u6flh?lO");
+	//snprintf(sender_mail,60,"user1@emailaddress.com");
+	//snprintf(recipient_mail,60,"user1@emailaddress.com");
+	//snprintf(sender_password,60,"emailpass");
 
 
 
