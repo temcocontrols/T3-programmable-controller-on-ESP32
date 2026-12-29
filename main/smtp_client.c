@@ -49,12 +49,6 @@
 extern char debug_array[100];
 
 #if 1 // no ssl
-/* Constants that are configurable in menuconfig */
-//#define MAIL_SERVER         "192.168.0.7"//CONFIG_SMTP_SERVER ��192.168.0.7��
-//#define MAIL_PORT           "25"//CONFIG_SMTP_PORT_NUMBER
-//#define SENDER_MAIL         "chelsea@temcocontrols.com"//CONFIG_SMTP_SENDER_MAIL ��chelsea@temcocontrols.com��
-//#define SENDER_PASSWORD     "u6flh?lO"//"GhyR$d@!@" //CONFIG_SMTP_SENDER_PASSWORD
-//#define RECIPIENT_MAIL      "chelsea@temcocontrols.com"//CONFIG_SMTP_RECIPIENT_MAIL
 
 char mail_server[20];
 char mail_port[10];
@@ -72,11 +66,11 @@ char send_message[200];
 void debug_info(char *string);
 
 #if 0 // SSL
-#define MAIL_SERVER1         "mail.smtp2go.com"//CONFIG_SMTP_SERVER ��192.168.0.7��
-#define MAIL_PORT1           "2525"//CONFIG_SMTP_PORT_NUMBER
-#define SENDER_MAIL1         "T3@temcocontrols.com"//CONFIG_SMTP_SENDER_MAIL ��chelsea@temcocontrols.com��
-#define SENDER_PASSWORD1     "aHRwODV4eW1qcHcw" //CONFIG_SMTP_SENDER_PASSWORD
-#define RECIPIENT_MAIL1      "chelsea@temcocontrols.com"//CONFIG_SMTP_RECIPIENT_MAIL
+#define MAIL_SERVER1         mail_server
+#define MAIL_PORT1           mail_port
+#define SENDER_MAIL1         sender_mail
+#define SENDER_PASSWORD1     sender_password
+#define RECIPIENT_MAIL1      recipient_mail1
 
 
 #define SERVER_USES_STARTSSL 	0//1
@@ -602,11 +596,6 @@ void smtp_client_task_nossl(char *message)
 	snprintf(recipient_mail2,60,"%s",Email_Setting.reg.To2Addr);
 	snprintf(sender_password,60,"%s",Email_Setting.reg.password);
 
-	//snprintf(mail_server,20,"192.168.0.7");
-	//snprintf(mail_port,5,"502");
-	//snprintf(sender_mail,60,"chelsea@temcocontrols.com");
-	//snprintf(recipient_mail,60,"chelsea@temcocontrols.com");
-	//snprintf(sender_password,60,"u6flh?lO");
 
 
 

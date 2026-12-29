@@ -575,11 +575,18 @@ S16_T exec_program(S16_T current_prg, U8_T *prog_code)
 								else
 									if((p=(uint8_t *)memchr(prog,GT,30)) != NULL)
 										i = GT;
+								if (p == NULL)
+									return -1;
 								*p = 0xFF;
 								v1 = veval_exp(local);
 								v2 = veval_exp(local);
 								value = veval_exp(local);
 								len = *prog++;
+								if (len >= (S16_T)sizeof(message))
+								{
+									*p = i;
+									return -1;
+								}
 								memcpy(message, prog, len);
 								message[len] = 0;
 								prog += len;
@@ -671,6 +678,8 @@ S16_T exec_program(S16_T current_prg, U8_T *prog_code)
 								
 								prog += 4;
 								len = *prog++;								
+								if (len >= (S16_T)sizeof(message))
+									return -1;
 								if (cond)         /* test condition*/
 									{
 										memcpy(message, prog, len);
