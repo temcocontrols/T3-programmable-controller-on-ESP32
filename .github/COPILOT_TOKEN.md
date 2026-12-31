@@ -28,9 +28,13 @@ The organization must allow Copilot code review and the Copilot cloud agent. Usa
 
 ## This branch
 
-The secret can be stored on the repository.
+This branch has `.github/workflows/copilot-fix-ci.yml`, which reads `secrets.COPILOT_TOKEN`.
 
-`master` currently has no Copilot Actions workflow that reads `COPILOT_TOKEN`. The `.github` tree on this branch has only the multimeter task-board instruction and prompt files. There is no `.github/workflows/copilot-fix-ci.yml` on `master`.
+The Copilot review job and the Dispatch Copilot fixes job use that secret. Copilot review asks Copilot to review the pull request. Dispatch Copilot fixes starts the Copilot cloud agent.
+
+`.github/copilot-instructions.md` exists on this branch for Copilot coding rules. It does not store the token.
+
+`.github/workflows/copilot-setup-steps.yml` prepares the Copilot environment. It does not read `COPILOT_TOKEN`.
 
 Lint, unit tests, and firmware build do not use this token.
 
